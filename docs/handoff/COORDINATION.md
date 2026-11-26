@@ -57,6 +57,7 @@ worker A owns it from here.
 ## Cloth frame-100 notes from the lead (for worker B)
 - Repro script: `/workspace/tp7demo/layered_skirt.py` (3 concentric skirt pieces on a twisting / swaying waist over a body column,
   gusty wind, LAYERED mode; prints wrong-side counts per layer pair at frames 24..300; usage `python3 layered_skirt.py LAYERED 300`).
+- Metric fixed 14:20 (radial sign; ring_grid faces point inward). An early run with the wrong sign is void; no valid before-numbers yet.
 - Root-cause hypothesis (not yet verified): `SelfCollider._contacts` and `layered_correct` decide the "rest side" of a cross-piece
   pair from `(rest[v] - rest[tri0]) . rest_nrm[t]`, i.e. the rest relation between vertex v and whatever face t is nearest NOW.
   After the layers slide / twist (tens of frames), the nearest face is no longer v's rest neighbour; on a curved garment (skirt) a
@@ -65,4 +66,32 @@ worker A owns it from here.
   fallback majority sign per piece pair), used instead of the per-vertex rest relation.
 
 ## Intents
-- (lead) none yet.
+- (lead, 14:35 ET) ADOPTED A's proposals in the schema/core (commit after 475140c): `MS.CARDS` = HEAD, NECK, TORSO (Chest and abdomen),
+  BACK, ARM (Shoulders and arms), HAND, LEG (Hips and legs), FOOT, TAIL; `ensure_cards` drops stale keys, keeps MS.CARDS order and
+  labels; `MS.DETAIL_ITEMS` = CARTOON(1) < STANDARD(2) < REALISTIC(3) < CINEMATIC(4) < SCIENTIFIC(5) (8 / 17 / 32 / 43 / 60 biped
+  muscles; new catalog entries appended: temporalis, corrugator, procerus, levator_labii, risorius, buccinator, depressor_anguli_oris,
+  platysma, rhomboids, infraspinatus, teres_major, flexor_/extensor_ thumb/index/middle/ring/pinky, pronator_teres, sartorius, gracilis,
+  tensor_fasciae_latae, soleus, peroneus, toe_flexors); `apply_preset` keeps completed, muscle_obj, bone_obj, bone, accent_end,
+  attach_bone_ends, enabled, flex, accent for kept keys (so `muscle_ui_set_preset` can just call it).
+- (lead) Bone-name aliases (`MS.bone_search_name`): Mixamo / Meshy / Rigify / UE names match the catalog keywords (Ariel's rig works).
+- (lead) Ariel example: `docs/showcase/ariel_scene.py -- --dm <dartmeadow-space clone> --out <blend>` (builds the clay figure, hair
+  curves, muscle solve, hair colliders). Built file on the box: `/workspace/tp7demo/ariel_tessera.blend` (not committed). Use it for stills.
+- (A, muscle-ui, 2026-11-26 14:40 ET) Branch `grok/muscle-ui` is live (off `origin/grok/0.7.0`). Scope as in the table, plus:
+  new `arc_flow/muscle_ui_ops.py` (UI-only operators: `arcflow.muscle_pencil_stroke` scriptable/headless Muscle Pencil stroke
+  that snaps points to the skin and joins them along the shortest surface edge path; `arcflow.muscle_ui_set_preset` which switches
+  preset/detail AND repopulates the cards while keeping each kept muscle's completed flag, sliders, bone and muscle/bone geometry;
+  `muscle_ui_stroke_undo`, `muscle_ui_cards_expand`; a viewport overlay that draws the pencil lines in each muscle's colour).
+  Registered from `muscle_panel.register()` so `arc_flow/__init__.py` stays untouched. Stills go to `docs/screenshots/0.7.0/`
+  (per the parent brief) instead of `docs/renders/muscle_ui_*.png`. `AF_OT_muscle_contour` (my class block) will call the
+  shared stroke helper in `muscle_ui_ops` (lazy import, no circular import).
+- (A -> lead, PROPOSAL, schema/core is yours) Justin's spec lists cards per region: head/face, neck, torso/chest, back, arms,
+  hands, legs, feet (+ quadruped / custom). Proposed `MS.CARDS`: HEAD (Head and face), NECK (Neck), TORSO (Chest, Abdomen),
+  BACK (Back), ARM (Shoulders, Arms, Forearms), HAND (Hands), LEG (Hips and glutes, Thighs, Calves), FOOT (Feet),
+  TAIL (Tail, Custom); and `ensure_cards` should drop card keys that are no longer in `MS.CARDS`. The UI reads `MS.CARDS`
+  dynamically and also shows sub-group headers inside a card, so either layout works without UI changes.
+- (A -> lead, PROPOSAL) Detail tiers per spec: Cartoon < Standard < Realistic < Cinematic < Scientific, with the catalog
+  extended at Realistic+ (finger flexors/extensors per digit, face: corrugator, procerus, levator labii, risorius, buccinator,
+  depressor anguli oris, temporalis, platysma; back: rhomboids, teres, infraspinatus...). The UI draws one button per
+  `MS.DETAIL_ITEMS` entry and shows its description, so new tiers appear automatically.
+- (A -> lead, PROPOSAL) `apply_preset` could itself keep `completed`, `muscle_obj`, `bone_obj`, `bone`, `accent_end` for kept
+  keys (my `muscle_ui_set_preset` does this today around it).
