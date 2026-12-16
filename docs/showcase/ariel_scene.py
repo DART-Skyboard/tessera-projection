@@ -35,7 +35,8 @@ def arg(name, default=None):
 DM = arg('--dm', '/workspace/jots-v383')
 OUT = arg('--out', '/workspace/tp7demo/ariel_tessera.blend')
 CLIP = arg('--clip', 'Walking')
-DETAIL = arg('--detail', 'STANDARD')
+KEEP_CLIPS = ('Walking', 'Walking_Woman', 'Running', 'Acting_Wave_Happy', 'Acting_Thinking', 'Idle_Breathe_Blink')
+DETAIL = arg('--detail', 'REALISTIC')
 CA = os.path.join(DM, 'characterassests')
 BODY, SCALP = 'Ariel Reach.001', 'Scalp'
 SHIRT, PANTS, SHOES = 'Shirt.001', 'Pants Reach Pose.001', 'Shoes.001'
@@ -222,6 +223,10 @@ def build():
     # animation clip from the merged-animations GLB (same Meshy skeleton, same bone names)
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=os.path.join(CA, 'Meshy_AI_Autumn_biped_Meshy_AI_Meshy_Merged_Animations.glb'))
+    for nm in KEEP_CLIPS:                       # keep a few clips in the .blend (walk for muscles, wave for hair)
+        a_ = bpy.data.actions.get(nm)
+        if a_ is not None:
+            a_.use_fake_user = True
     act = bpy.data.actions.get(CLIP)
     for o in set(bpy.data.objects) - before:
         bpy.data.objects.remove(o, do_unlink=True)
