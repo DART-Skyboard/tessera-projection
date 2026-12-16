@@ -1,5 +1,9 @@
 # 0.7.0 coordination (Grok workers)
 
+> **HOLD (2026-12-15 21:07 ET, Justin):** all Tessera work paused. Justin may have a newer ~0.7.2 from Claude outside the
+> repo that must be reviewed first. No merges to main / release, no 0.7.0 zip, until he lifts the hold. Workers: push WIP to
+> your own branch and stop.
+
 Lead / integrator: **Grok lead**, branch `grok/0.7.0` (off `origin/release/0.6.0`, with `origin/w/cloth-group` merged in at df185da).
 Workers branch off `grok/0.7.0` and open PRs (or ask the lead to merge) into `grok/0.7.0`. The lead merges `grok/0.7.0` into
 `release/0.6.0` / `main` per HANDOFF.md once all tests pass. Claude's branches (`w/cloth`, `w/cloth-group`) are not rewritten.

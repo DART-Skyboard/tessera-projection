@@ -316,6 +316,10 @@ def bake(S, collide=True, seconds=SECONDS, stride=2, out_prefix=None, progress=N
     solver = HO.RT.solver
     if settle:
         HO.settle_scene(sc, steps=settle)
+        # settle_scene rebuilds the live solver: measure / compose the one that is actually stepped from here on
+        # (a stale reference here froze the guides at their bind pose, so the metrics and frames only showed the
+        # children's skinning and no collision response)
+        solver = HO.RT.solver
     meter = Meter(S)
     nfr = int(seconds * FPS)
     metrics = []
