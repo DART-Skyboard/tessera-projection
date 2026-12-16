@@ -258,6 +258,43 @@ def hit_vertex(skin, origin_local, dir_local, depsgraph=None):
     return (s[0], tuple(loc)) if s else None
 
 
+def color_contour_curve(scene):
+    """Give every spline of the visible contour curve (built by the lead's ``update_contour_curve``) its muscle's static
+    colour, so the pencil lines read in colour in Solid (Material colour), Material Preview and renders too."""
+    ms = _ms(scene)
+    ob = bpy.data.objects.get(MO.CONTOUR_OBJ)
+    if ms is None or ms.skin is None or ob is None or ob.type != 'CURVE':
+        return 0
+    cu = ob.data
+    n = len(ms.skin.data.vertices)
+    cids = [st.get('cid') for st in MO.load_strokes(ms.skin)
+            if len([i for i in st.get('verts', []) if i < n]) >= 2]
+    if len(cids) != len(cu.splines):
+        return 0
+    col = {r.cid: (tuple(r.color), r.label) for r in ms.regions}
+    slot = {}
+    cu.materials.clear()
+    for sp, cid in zip(cu.splines, cids):
+        if cid not in slot:
+            c, lab = col.get(cid, ((1.0, 0.85, 0.1), "line"))
+            name = "TP Muscle Pencil %s" % lab
+            m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+            m.diffuse_color = c + (1.0,)
+            try:
+                m.use_nodes = True
+                bsdf = m.node_tree.nodes.get('Principled BSDF')
+                if bsdf is not None:
+                    bsdf.inputs['Base Color'].default_value = c + (1.0,)
+                    bsdf.inputs['Emission Color'].default_value = c + (1.0,)
+                    bsdf.inputs['Emission Strength'].default_value = 0.6
+            except Exception:
+                pass
+            cu.materials.append(m)
+            slot[cid] = len(cu.materials) - 1
+        sp.material_index = slot[cid]
+    return len(slot)
+
+
 def commit_stroke(scene, chain, index=None):
     """Store a vertex chain as a Muscle Pencil line of muscle `index` (default: active) in the skin's stroke list (the
     format the lead's solver reads: dict(cid, verts)), refresh the visible contour curve and the per-muscle counts.
@@ -270,6 +307,7 @@ def commit_stroke(scene, chain, index=None):
     MO.save_strokes(ms.skin, st)
     try:
         MO.update_contour_curve(scene, ms.skin)
+        color_contour_curve(scene)
     except Exception:
         pass
     MO.refresh_stroke_counts(ms.skin, ms)
@@ -293,6 +331,7 @@ def undo_stroke(scene, index=None):
     MO.save_strokes(ms.skin, st)
     try:
         MO.update_contour_curve(scene, ms.skin)
+        color_contour_curve(scene)
     except Exception:
         pass
     MO.refresh_stroke_counts(ms.skin, ms)
@@ -338,7 +377,8 @@ def _build_batches(scene):
         return []
     v, nrm = _display_coords(skin)
     size = float(np.ptp(v, axis=0).max()) if len(v) else 1.0
-    off = max(size * 0.002, 1e-4)
+    # sit just above the lead's contour curve (offset 0.004 + bevel 0.0025 skin units) so the colours are not hidden
+    off = max(size * 0.002, 0.0072)
     col = {r.cid: tuple(r.color) for r in ms.regions}
     act = ms.regions[ms.index].cid if 0 <= ms.index < len(ms.regions) else -1
     groups = {True: ([], []), False: ([], [])}
