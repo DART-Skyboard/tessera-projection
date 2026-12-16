@@ -109,6 +109,19 @@ if ms.skin is None:
     log("no muscle skin in the open file: building the procedural example biped")
     bpy.ops.arcflow.muscle_example()
 skin, arm = ms.skin, ms.armature
+# a scene saved before the 9-card layout still carries the old card keys: rebuild the card list (sliders kept)
+MO.ensure_cards(ms)
+# export once for real so the Export section shows an existing file (and the shot proves GLB export works)
+EXPORT_DIR = os.path.join(bpy.app.tempdir or '/tmp', 'tessera_muscle_export')
+os.makedirs(EXPORT_DIR, exist_ok=True)
+ms.export_path = os.path.join(EXPORT_DIR, 'ariel_muscles.glb')
+ms.export_format = 'GLB'
+try:
+    _t = time.time()
+    REPORT['export_glb'] = MO.export_game(sc, ms.export_path, 'GLB')
+    REPORT['export_glb_s'] = round(time.time() - _t, 1)
+except Exception as ex:
+    REPORT['notes'].append("GLB export failed: %s" % ex)
 if arm is not None:
     arm.data.pose_position = 'REST'      # anatomical rest pose for clean pencil lines
 bpy.context.view_layer.update()

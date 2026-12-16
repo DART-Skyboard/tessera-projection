@@ -95,3 +95,7 @@ worker A owns it from here.
   `MS.DETAIL_ITEMS` entry and shows its description, so new tiers appear automatically.
 - (A -> lead, PROPOSAL) `apply_preset` could itself keep `completed`, `muscle_obj`, `bone_obj`, `bone`, `accent_end` for kept
   keys (my `muscle_ui_set_preset` does this today around it).
+- (A, muscle-ui, 2026-12-15 21:10 ET) Done on `grok/muscle-ui`: pencil lines now coloured per muscle on the contour curve too
+  (`muscle_ui_ops.color_contour_curve`, called after the lead's `update_contour_curve`; adds one material per muscle on the
+  curve data), overlay sits above the curve. Capture script calls `ensure_cards` (old Ariel .blend had the 5-card keys) and
+  does a real GLB export. Stills: `docs/screenshots/0.7.0/muscle_0[1-5]_*.png` + `capture_report.json`. Ready to merge.

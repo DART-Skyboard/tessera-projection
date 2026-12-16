@@ -1,0 +1,23 @@
+{
+ "shots": [
+  "/tmp/x/cap2/muscle_01_tab_overview.png",
+  "/tmp/x/cap2/muscle_02_pencil_face.png",
+  "/tmp/x/cap2/muscle_03_arm_card_flex_accent.png",
+  "/tmp/x/cap2/muscle_04_solve_outputs.png",
+  "/tmp/x/cap2/muscle_05_scientific_detail.png"
+ ],
+ "pencil_modal": {
+  "muscle": "Cheek (zygomaticus)",
+  "lines_before": 1,
+  "lines_after": 3,
+  "surface_following": true,
+  "verts_per_line": [
+   37,
+   60
+  ]
+ },
+ "notes": [],
+ "export_glb": "/tmp/blender_w2IJPr/tessera_muscle_export/ariel_muscles.glb",
+ "export_glb_s": 16.7,
+ "prepared_lines": 21
+}

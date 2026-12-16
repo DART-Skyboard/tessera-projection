@@ -285,6 +285,11 @@ ok(all(tuple(sorted(p)) in edges for p in zip(last['verts'], last['verts'][1:]))
 ok(len(set(last['verts'])) == len(last['verts']), "stroke has no repeated vertices")
 ok(ms.regions[k].n_strokes == n0 + 1, "the muscle's line count updates (%d)" % ms.regions[k].n_strokes)
 ok(MUI._overlay_key(sc) is not None, "overlay has strokes to draw")
+cob = bpy.data.objects.get(MO.CONTOUR_OBJ)
+ok(cob is not None and len(cob.data.materials) >= 1 and
+   all(tuple(round(c, 4) for c in cob.data.materials[sp.material_index].diffuse_color[:3]) ==
+       tuple(round(c, 4) for c in ms.regions[k].color) for sp in cob.data.splines[-1:]),
+   "the contour curve line is drawn in the muscle's colour")
 # local-space points and a jittery back-tracking line
 loc = [tuple(v[pick[0]]), tuple(v[pick[1]]), tuple(v[pick[0]] * 0.999 + v[pick[1]] * 0.001), tuple(v[pick[2]])]
 r = bpy.ops.arcflow.muscle_pencil_stroke(points=[{"name": "", "co": p} for p in loc], space='LOCAL')
