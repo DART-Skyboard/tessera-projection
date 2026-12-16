@@ -57,7 +57,9 @@ neck = bpy.data.objects.get("Cloth Mannequin Neck")
 arm = bpy.data.objects.get("Cloth Rig")
 ok(all(o is not None for o in (cape, torso, head, neck, arm)), "cape, mannequin parts and rig exist")
 ok(cape.arc_flow_cloth.is_garment and torso.arc_flow_cloth.is_collider, "garment / collider flags")
-ok(len(cl.garments) == 1 and len(cl.colliders) == 5, "one garment, five collision bodies (torso/head/neck/arms)")
+bodies = [c.obj for c in cl.colliders if c.obj is not cape]
+ok(len(cl.garments) == 1 and len(bodies) == 5, "one garment, five collision bodies (torso/head/neck/arms)")
+ok(any(c.obj is cape for c in cl.colliders), "the garment is itself a collision body for every other asset (global rule)")
 g = cl.garments[0]
 ok(g.obj == cape and g.preset == 'CAPE' and g.armature == arm, "garment wired to the cape and the rig")
 vg = cape.vertex_groups.get("ClothPins")

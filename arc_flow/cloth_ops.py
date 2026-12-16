@@ -751,10 +751,11 @@ def bake_shape_keys(obj, S, frames_world, f0):
     return keys
 
 
-def collider_meta(scene):
+def collider_meta(scene, exclude=None):
+    """Collision bodies for a garment's game-engine package (never the garment itself: it self-collides separately)."""
     out = []
     for c in cloth(scene).colliders:
-        if c.obj is None:
+        if c.obj is None or c.obj == exclude:
             continue
         o = c.obj
         dims = list(o.dimensions)
@@ -770,7 +771,7 @@ def collider_meta(scene):
 
 def export_package(scene, g, directory):
     S = get_solver(scene, g)
-    pkg = S.package_dict(name=g.name, colliders=collider_meta(scene),
+    pkg = S.package_dict(name=g.name, colliders=collider_meta(scene, exclude=g.obj),
                          extra=dict(blender=bpy.app.version_string, source_object=g.obj.name,
                                     pin_group=g.pin_group))
     base = os.path.join(directory, "%s_cloth" % bpy.path.clean_name(g.name))
