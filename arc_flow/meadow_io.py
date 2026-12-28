@@ -36,6 +36,25 @@ META_KEY = "meadow_bake"            # object ID property: {"start", "step", "cou
 NODE_KEY = "meadow_node"
 ROLE_KEY = "meadow_role"
 ENV_KEY = "meadow_tessera_env"      # scene ID property: the Meadow environment as JSON text
+PIECE_KEY = "meadow_piece"          # object ID property: the file's piece row (no accessors) as JSON text
+PIN_ATTR = "_MEADOW_PIN_WEIGHT"     # Meadow also writes pin weights as this primitive attribute
+_ACCESSOR_FIELDS = ("pin_weights", "rest_points", "root_face", "root_bary", "baked_points", "node")
+
+
+def _strip_accessors(d):
+    """A piece row without accessor indices (they are only valid in the file they came from)."""
+    if isinstance(d, dict):
+        return {k: _strip_accessors(v) for k, v in d.items() if k not in _ACCESSOR_FIELDS}
+    if isinstance(d, list):
+        return [_strip_accessors(v) for v in d]
+    return d
+
+
+def _stored_piece(ob):
+    try:
+        return json.loads(ob.get(PIECE_KEY, "") or "{}")
+    except Exception:
+        return {}
 VID_ATTR = "_MEADOW_VID"
 
 
@@ -295,8 +314,10 @@ def _make_hair(scene, piece, mesh_obj, doc, binc, ext, node_world_yup, first_hai
             if prims and all("TEXCOORD_0" in p["attributes"] for p in prims) and mesh_obj.data.uv_layers:
                 uv = np.concatenate([MG.read_accessor(doc, binc, p["attributes"]["TEXCOORD_0"]) for p in prims])
                 _P, T = MG.mesh_geometry(doc, binc, mi)
-                if faces.max(initial=0) < len(T):
-                    ruv = MG.bary_points(np.c_[uv, np.zeros(len(uv))], T, faces, bary)[:, :2]
+                on = faces < len(T)            # 4294967295: root on a face Meadow did not export
+                if on.any():
+                    ruv = np.zeros((len(faces), 2))
+                    ruv[on] = MG.bary_points(np.c_[uv, np.zeros(len(uv))], T, faces[on], bary[on])[:, :2]
                     ruv[:, 1] = 1.0 - ruv[:, 1]
                     _set_attr(cu, "surface_uv_coordinate", 'FLOAT2', 'CURVE', ruv)
                     cu.surface_uv_map = mesh_obj.data.uv_layers.active.name
@@ -319,9 +340,9 @@ def _make_hair(scene, piece, mesh_obj, doc, binc, ext, node_world_yup, first_hai
         hp.hair = ob
         hp.surface = mesh_obj
         hp.collider = mesh_obj if t["collisions"] else None
-        hp.rest_shape = t["rest_shape"]
-        hp.damping = t["damping"]
-        hp.wind_drag = t["wind_drag"]
+        for k in ("rest_shape", "damping", "wind_drag") + MG.HAIR_SOLVER_FIELDS:
+            if k in t:
+                setattr(hp, k, max(1, min(16, int(t[k]))) if k == "substeps" else float(t[k]))
         hp.self_collision = t["collisions"]
         hp.guide_ratio = 1.0
     try:
@@ -341,6 +362,10 @@ def import_meadow(context, filepath, set_scene=True, setup_physics=True):
     ext_raw = MG.get_extension(doc)
     report = []
     ext = MG.normalize(ext_raw) if ext_raw is not None else None
+    if ext is not None and ext.get("up", "+Y") != "+Y":
+        report.append("file says up = %s; read as glTF +Y up" % ext.get("up"))
+    if ext is not None and ext.get("units", "meter") not in ("meter", "metre", "m"):
+        report.append("file says units = %s; read as metres" % ext.get("units"))
     if ext is not None and set_scene:
         scene.render.fps = int(round(ext["fps"]))
         scene.render.fps_base = 1.0
@@ -429,6 +454,7 @@ def import_meadow(context, filepath, set_scene=True, setup_physics=True):
         listed.add(p["node"])
         role = p["role"]
         ob[ROLE_KEY] = role
+        ob[PIECE_KEY] = json.dumps(_strip_accessors(p))
         out["pieces"][ob.name] = role
         if role == "collider":
             CO.add_collider(scene, ob)
@@ -804,6 +830,7 @@ def export_meadow(context, filepath, use_selection=False):
     node_of = {n.get("name"): i for i, n in enumerate(doc.get("nodes") or []) if "mesh" in n}
     bb = MG.BinBuilder(doc, binc)
     pieces = []
+    pinned_meshes = set()
     out_pieces = {}
     hair_surfaces = {}
     for ob in hairs:
@@ -834,15 +861,23 @@ def export_meadow(context, filepath, use_selection=False):
         if ob.name in garments:
             g = garments[ob.name]
             vids = [vid_of(p) for p in prims]
-            c = MG.cloth_from_tessera(g.preset, g.follow_preset, g.stretch, g.bend, g.thickness, g.friction, g.self_collision)
-            c["pins"] = {"mask": True, "above_height": None, "face_group": None}
+            stored = _stored_piece(ob).get("cloth") or {}
+            c = dict(stored)
+            c.update(MG.cloth_from_tessera(g.preset, g.follow_preset, {k: getattr(g, k) for k in MG.CLOTH_FIELDS},
+                                           g.self_collision))
+            c["pins"] = stored.get("pins") or {"mask": True, "above_height": None, "face_group": None}
             c["pin_weights"] = None
             c["baked_morph_targets"] = False
+            c.pop("morph_targets", None)
             if all(v is not None for v in vids):
                 vid_all = np.concatenate(vids)
                 pw = CO._pin_weights(ob, g.pin_group)
                 if pw.any():
                     c["pin_weights"] = bb.accessor(pw[vid_all].astype(np.float32), "SCALAR")
+                    pinned_meshes.add(mi)
+                    for p, v in zip(prims, vids):   # the same weights as a primitive attribute
+                        p["attributes"][PIN_ATTR] = c["pin_weights"] if len(prims) == 1 else \
+                            bb.accessor(pw[v].astype(np.float32), "SCALAR")
                 if ob.name in cloth_frames and sampled[ob.name]:
                     frames = cloth_frames[ob.name]
                     per = []
@@ -852,31 +887,43 @@ def export_meadow(context, filepath, use_selection=False):
                     # the exporter wrote no morphs for this mesh (shape keys were swapped out)
                     MG.add_morph_bake(doc, bb, mi, per, frames, fps, f_start, node_index=ni)
                     c["baked_morph_targets"] = True
+                    c["morph_targets"] = len(frames)
             else:
                 report.append("%s: exporter dropped the vertex ids; pins and bake not written" % ob.name)
-            pieces.append({"node": ni, "role": "cloth", "cloth": c})
+            pieces.append({"node": ni, "name": ob.name, "role": "cloth", "cloth": c})
             out_pieces[ob.name] = "cloth"
         elif ob.name in hair_surfaces:
             h = hair_surfaces[ob.name]
             gdict = _export_hair(scene, doc, binc, bb, h, ob, mi, f_start, step, report)
             if gdict is None:
                 continue
-            hh = MG.hair_from_tessera(hp.rest_shape, hp.damping, hp.wind_drag,
-                                      bool(hp.collider is not None or hp.self_collision)) if (hp.hair is h or hp.hair is None) \
-                else {"stiffness": 0.35, "damping": 0.08, "wind_response": 1.0, "collisions": True}
+            stored = _stored_piece(ob).get("hair") or {}
+            hh = {k: v for k, v in stored.items() if k != "guides"}
+            if hp.hair is h or hp.hair is None:
+                solver = {k: getattr(hp, k) for k in MG.HAIR_SOLVER_FIELDS}
+                try:
+                    solver["air_drag"] = float(json.loads(scene.get(ENV_KEY, "{}")).get("air_drag", 0.05))
+                except Exception:
+                    solver["air_drag"] = 0.05
+                hh.update(MG.hair_from_tessera(hp.rest_shape, hp.damping, hp.wind_drag,
+                                               bool(hp.collider is not None or hp.self_collision), solver=solver))
+            else:
+                hh = {"stiffness": 0.35, "damping": 0.08, "wind_response": 1.0, "collisions": True, **hh}
             hh["guides"] = gdict
-            pieces.append({"node": ni, "role": "hair", "hair": hh})
+            pieces.append({"node": ni, "name": ob.name, "role": "hair", "hair": hh})
             out_pieces[ob.name] = "hair"
         else:
             role = ob.get(ROLE_KEY)
             if role not in ("collider", "none"):
                 role = "collider" if (ob.name in collider_set or ob.arc_flow_hair.role == 'COLLIDER') else "none"
-            pieces.append({"node": ni, "role": role})
+            pieces.append({"node": ni, "name": ob.name, "role": role})
             out_pieces[ob.name] = role
     # drop the vertex-id helper attribute from the primitives
-    for m in doc.get("meshes", []):
+    for mi_, m in enumerate(doc.get("meshes", [])):
         for p in m.get("primitives", []):
             p.get("attributes", {}).pop(VID_ATTR, None)
+            if mi_ not in pinned_meshes:      # a stale copy from an imported mesh attribute
+                p.get("attributes", {}).pop(PIN_ATTR, None)
     # ---------------------------------------------------------------- environment
     e = scene.arc_flow.env
     if e.use_scene_gravity:
@@ -901,7 +948,7 @@ def export_meadow(context, filepath, use_selection=False):
     except Exception:
         pass
     ext = {"version": MG.EXT_VERSION, "generator": "Tessera Projection %s (Blender %s)" % (_addon_version(), bpy.app.version_string),
-           "fps": int(round(fps)), "frame_start": f_start, "frame_end": f_end, "frame_step": int(step),
+           "units": "meter", "up": "+Y", "fps": int(round(fps)), "frame_start": f_start, "frame_end": f_end, "frame_step": int(step),
            "environment": env, "pieces": pieces}
     MG.set_extension(doc, ext)
     doc, binc = bb.finish()
@@ -970,6 +1017,7 @@ def _export_hair(scene, doc, binc, bb, h, surf, mi, f_start, step, report):
     if frames_local:
         allp = np.concatenate([conv(F) for F in frames_local]).astype(np.float32)
         g["baked_points"] = bb.accessor(allp, "VEC3")
+        g["baked_frames"] = len(frames_local)
     return g
 
 

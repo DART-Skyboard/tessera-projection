@@ -140,9 +140,19 @@ ok(c["preset"] == 'DENIM' and c["follow_preset"] and c["self_collision"], "denim
 c2 = MG.cloth_to_tessera({"preset": "silk", "stretch": 5.0e4, "bend": 0, "thickness": 0, "friction": 0})
 ok(c2["preset"] == 'SILK' and not c2["follow_preset"] and c2["values"]["stretch"] == 5.0e4
    and c2["values"]["bend"] == 12.0, "custom stretch overrides, zero means 'from preset'")
-cb = MG.cloth_from_tessera('SILK', False, 5.0e4, 12.0, 0.0015, 0.15, False)
-ok(cb["preset"] == "custom" and cb["stretch"] == 5.0e4, "edited preset values export as custom")
-ok(MG.cloth_from_tessera('CAPE', True, 0, 0, 0, 0, True)["preset"] == "cape", "untouched preset exports by name")
+cb = MG.cloth_from_tessera('SILK', False, dict(MG.PRESET_VALUES['SILK'], stretch=5.0e4), False)
+ok(cb["preset"] == "custom" and cb["stretch"] == 5.0e4 and cb["shear"] == 9.0e3, "edited preset values export as custom")
+cc = MG.cloth_from_tessera('CAPE', True, {}, True)
+ok(cc["preset"] == "cape" and all(k in cc for k in MG.CLOTH_FIELDS), "untouched preset exports by name with every field")
+c3 = MG.cloth_to_tessera({"preset": "denim", "stretch": 8e4, "bend": 180, "shear": 35000, "density": 0.42,
+                          "damping": 0.24, "drag": 0.9, "lift": 0.22, "friction": 0.35, "thickness": 0.0})
+ok(c3["follow_preset"] and c3["values"]["thickness"] == 0.004, "Meadow's real preset values (thickness 0 = auto) follow the preset")
+hs = MG.hair_to_tessera(MG.normalize({"pieces": [{"node": 0, "role": "hair", "hair": {"stiffness": 0.12, "solver": {
+    "damping": 0.96, "rest_shape": 0.0076, "substeps": 2.0, "collision_radius": 0.0066}}}]})["pieces"][0]["hair"])
+ok(abs(hs["damping"] - 0.96) < 1e-9 and abs(hs["rest_shape"] - 0.0076) < 1e-9 and hs["substeps"] == 2
+   and abs(hs["collision_radius"] - 0.0066) < 1e-9, "hair.solver values win over the role-derived ones")
+woff = MG.env_to_tessera(MG.normalize({"environment": {"wind": {"on": False, "speed": 5, "direction": [1, 0, 0]}}})["environment"])
+ok(np.allclose(woff["wind"], 0) and woff["gust_amplitude"] == 0, "wind.on false -> no wind")
 h = MG.hair_to_tessera(hp["hair"])
 hb = MG.hair_from_tessera(h["rest_shape"], h["damping"], h["wind_drag"], h["collisions"])
 ok(all(abs(hb[k] - hp["hair"][k]) < 1e-9 for k in ("stiffness", "damping", "wind_response")), "hair settings round trip")
@@ -153,6 +163,29 @@ ok([MG.sample_index(f, 1, 2, 4) for f in (0, 1, 2, 3, 7, 50)] == [0, 0, 0, 1, 3,
 ok(MG.baked_frames({"frame_start": 1, "frame_end": 9, "frame_step": 4}) == [1, 5, 9], "baked frame list")
 S = MG.resample_strands(np.array([[0, 0, 0], [0, 0, 1], [0, 0, 3]], float), [0, 3], 4)
 ok(np.allclose(S[:, 2], [0, 1, 2, 3]), "strand resampling by arc length")
+
+# meshopt decoder: hand-made streams (the real Meadow files are checked below)
+from core import meshopt as MO  # noqa: E402
+# 16 elements of 4 bytes, every group mode 0 (no change): all elements equal the baseline
+stream = bytes([0xA0]) + bytes([0x00]) * 4 + bytes(28) + bytes([1, 2, 3, 4])
+ok(MO.decode_attributes(stream, 16, 4) == bytes([1, 2, 3, 4]) * 16, "meshopt attributes: constant stream")
+# byte 0 in 8-bit mode (3) with deltas +1 each (zigzag 2): 1+1, 1+2, ...
+body = bytes([0xA0, 0x03]) + bytes([2] * 16) + bytes([0x00]) * 3
+dec = MO.decode_attributes(body + bytes(28) + bytes([1, 2, 3, 4]), 16, 4)
+ok([dec[i * 4] for i in range(16)] == list(range(2, 18)) and dec[1] == 2, "meshopt attributes: raw 8-bit deltas")
+# 2-bit mode: deltas 0,1(+-),... packed most significant first; sentinel 3 takes an extra byte
+body = bytes([0xA0, 0x01]) + bytes([0b00100000, 0, 0, 0b00000011]) + bytes([4]) + bytes([0x00]) * 3
+dec = MO.decode_attributes(body + bytes(28) + bytes([10, 0, 0, 0]), 16, 4)
+ok([dec[i * 4] for i in range(16)] == [10, 11] + [11] * 13 + [13], "meshopt attributes: 2-bit groups with a sentinel")
+try:
+    MO.decode_attributes(stream[:-5], 16, 4)
+    ok(False, "truncated meshopt data raises")
+except MO.MeshoptError:
+    ok(True, "truncated meshopt data raises")
+v = np.array([(-2 & 0xFF) << 24 | 12], dtype='<u4').tobytes()
+ok(np.frombuffer(MO.apply_filter(v, 4, "EXPONENTIAL"), '<f4')[0] == 3.0, "meshopt EXPONENTIAL filter")
+q = MO.apply_filter(np.array([0, 0, 127, 0], 'i1').tobytes(), 4, "OCTAHEDRAL")
+ok(list(np.frombuffer(q, 'i1')[:3]) == [0, 0, 127], "meshopt OCTAHEDRAL filter: +Z")
 
 # ----------------------------------------------------------------------------- Meadow's own samples, when present
 samples = sorted(glob.glob(os.path.join(os.environ.get("MEADOW_SAMPLES", "/home/claude/work/interop-samples"), "*.glb")))
@@ -172,7 +205,47 @@ for path in samples:
             if p["role"] == "cloth" and p["cloth"]["pin_weights"] is not None:
                 Pm, _ = MG.mesh_geometry(d, b, d["nodes"][p["node"]]["mesh"])
                 assert len(MG.read_accessor(d, b, p["cloth"]["pin_weights"])) == len(Pm)
+            if p["role"] == "cloth" and p["cloth"]["baked_morph_targets"]:
+                Dm = MG.read_morph_bake(d, b, d["nodes"][p["node"]]["mesh"])
+                assert Dm is not None and np.abs(Dm[0]).max() < 1e-6, "sample 0 is the rest pose"
+            if p["role"] == "hair" and p["hair"]["guides"]["baked_points"] is not None:
+                gg = p["hair"]["guides"]
+                Bk = MG.read_accessor(d, b, gg["baked_points"]).reshape(-1, gg["count"] * gg["points_per_guide"], 3)
+                assert np.allclose(Bk[0], MG.read_accessor(d, b, gg["rest_points"]), atol=1e-5), "baked sample 0 = rest"
+                assert len(Bk) == len(MG.baked_frames(n)), "one hair sample per baked frame"
         ok(True, "%s: Meadow sample parses (%d pieces)" % (os.path.basename(path), len(n["pieces"])))
+        # compressed variants decode to the same meshes: positions vs the plain file, and
+        # meshopt triangles exactly vs the quantized file (same grid, possibly rotated corners)
+        if "_meshopt" in path or "_quantized" in path:
+            ref = path.replace("_meshopt", "_quantized") if "_meshopt" in path else path.replace("_quantized", "")
+            plain = path.replace("_meshopt", "").replace("_quantized", "")
+            if os.path.exists(ref) and os.path.exists(plain):
+                dr, br = MG.read_glb(ref)
+                dp, bp = MG.read_glb(plain)
+                W, Wp = MG.node_world_matrices(d), MG.node_world_matrices(dp)
+                worst, tri_diff = 0.0, 0
+                for i, nd in enumerate(d["nodes"]):
+                    if "mesh" not in nd:
+                        continue
+                    Pa, Ta = MG.mesh_geometry(d, b, nd["mesh"])
+                    Pb, _Tb = MG.mesh_geometry(dp, bp, dp["nodes"][i]["mesh"])
+                    Wa = Pa @ W[i][:3, :3].T + W[i][:3, 3]
+                    Wb = Pb @ Wp[i][:3, :3].T + Wp[i][:3, 3]
+                    worst = max(worst, float(np.abs(np.sort(Wa, axis=0) - np.sort(Wb, axis=0)).max()))
+                    if "_meshopt" in path:
+                        Pr, Tr = MG.mesh_geometry(dr, br, dr["nodes"][i]["mesh"])
+
+                        def tris(P, T):
+                            out = set()
+                            for t in T:
+                                c = [tuple(P[k]) for k in t]
+                                r = min(range(3), key=lambda j: c[j])
+                                out.add(tuple(c[r:] + c[:r]))
+                            return out
+                        tri_diff += len(tris(Pa, Ta) ^ tris(Pr, Tr))
+                ok(worst < 5e-3 and tri_diff == 0, "%s: decodes to the same meshes (positions %.1e from %s%s)"
+                   % (os.path.basename(path), worst, os.path.basename(plain),
+                      ", triangles exact vs " + os.path.basename(ref) if "_meshopt" in path else ""))
     except Exception as ex:
         ok(False, "%s: %s" % (os.path.basename(path), ex))
 if not samples:

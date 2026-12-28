@@ -53,13 +53,22 @@ QUALITY_BACK = {v: k for k, v in QUALITY.items()}
 FRAME_RATES = (24, 30, 60)
 
 # Same numbers as arc_flow.core.cloth_solver.PRESETS (and Meadow's meadow-sim Fabric presets).
+CLOTH_FIELDS = ("stretch", "bend", "shear", "density", "damping", "drag", "lift", "thickness", "friction")
 PRESET_VALUES = {
-    'SILK': dict(stretch=2.4e4, bend=12.0, thickness=0.0015, friction=0.15),
-    'COTTON': dict(stretch=4.0e4, bend=40.0, thickness=0.0025, friction=0.25),
-    'DENIM': dict(stretch=8.0e4, bend=180.0, thickness=0.0040, friction=0.35),
-    'LEATHER': dict(stretch=1.4e5, bend=520.0, thickness=0.0050, friction=0.45),
-    'CAPE': dict(stretch=3.2e4, bend=16.0, thickness=0.0030, friction=0.20),
+    'SILK': dict(stretch=2.4e4, shear=9.0e3, bend=12.0, density=0.08, damping=0.12, drag=1.35, lift=0.55,
+                 thickness=0.0015, friction=0.15),
+    'COTTON': dict(stretch=4.0e4, shear=1.6e4, bend=40.0, density=0.18, damping=0.18, drag=1.05, lift=0.35,
+                   thickness=0.0025, friction=0.25),
+    'DENIM': dict(stretch=8.0e4, shear=3.5e4, bend=180.0, density=0.42, damping=0.24, drag=0.90, lift=0.22,
+                  thickness=0.0040, friction=0.35),
+    'LEATHER': dict(stretch=1.4e5, shear=7.0e4, bend=520.0, density=0.70, damping=0.30, drag=0.75, lift=0.12,
+                    thickness=0.0050, friction=0.45),
+    'CAPE': dict(stretch=3.2e4, shear=1.1e4, bend=16.0, density=0.22, damping=0.14, drag=1.50, lift=0.60,
+                 thickness=0.0030, friction=0.20),
 }
+# Tessera hair settings Meadow writes under hair.solver (names follow Tessera's).
+HAIR_SOLVER_FIELDS = ("damping", "rest_shape", "rest_shape_root", "rest_shape_tip", "bend_compliance",
+                      "collision_radius", "wind_drag", "substeps")
 
 # Bakes bigger than this are thinned to every Nth frame on export (contract: ~256 MB).
 MAX_BAKE_BYTES = 256 * 1024 * 1024
@@ -71,9 +80,21 @@ class GLBError(ValueError):
 
 # ============================================================================ container
 
-def read_glb(data):
+def read_glb(data, decode_meshopt=True):
     """(document dict, BIN chunk bytes) from GLB bytes (or a path).  Also accepts a ``.gltf``
-    JSON whose first buffer is an embedded base64 data URI."""
+    JSON whose first buffer is an embedded base64 data URI.  With ``decode_meshopt`` (default)
+    ``EXT_meshopt_compression`` buffer views are decoded into plain data (see ``meshopt.py``)."""
+    doc, binc = _read_container(data)
+    if decode_meshopt:
+        from . import meshopt
+        try:
+            doc, binc = meshopt.decompress(doc, binc)
+        except meshopt.MeshoptError as ex:
+            raise GLBError("EXT_meshopt_compression data could not be decoded: %s" % ex)
+    return doc, binc
+
+
+def _read_container(data):
     if isinstance(data, (str, os.PathLike)):
         with open(data, 'rb') as fh:
             data = fh.read()
@@ -148,10 +169,11 @@ def read_accessor(doc, binc, index):
     count = int(acc["count"])
     if "bufferView" in acc:
         bv = doc["bufferViews"][acc["bufferView"]]
+        if (bv.get("extensions") or {}).get("EXT_meshopt_compression") is not None:
+            raise GLBError("accessor %d is EXT_meshopt_compression-compressed (bufferView %d); read the file "
+                           "with read_glb(..., decode_meshopt=True)" % (index, acc["bufferView"]))
         if bv.get("buffer", 0) != 0:
-            raise GLBError("accessor %d lives outside the GLB buffer" % index)
-        if bv.get("extensions", {}).get("EXT_meshopt_compression") is not None:
-            raise GLBError("accessor %d is meshopt-compressed" % index)
+            raise GLBError("accessor %d lives outside the GLB buffer (buffer %d)" % (index, bv.get("buffer", 0)))
         start = int(bv.get("byteOffset", 0)) + int(acc.get("byteOffset", 0))
         elem = dt.itemsize * ncomp
         stride = int(bv.get("byteStride", 0)) or elem
@@ -506,7 +528,7 @@ def _acc(v):
 
 def default_environment():
     return {"gravity": [0.0, -9.81, 0.0], "gravity_on": True, "air_drag": 0.05,
-            "wind": {"direction": [0.0, 0.0, 1.0], "speed": 0.0, "gust": 0.0, "gust_rate": 0.5,
+            "wind": {"on": True, "direction": [0.0, 0.0, 1.0], "speed": 0.0, "gust": 0.0, "gust_rate": 0.5,
                      "turbulence": 0.0, "swirl_size": 0.5, "seed": 1, "zone": None},
             "floor": {"on": False, "height": 0.0}, "quality": "balanced", "substeps": 2}
 
@@ -537,6 +559,7 @@ def normalize(ext):
     for k in ("speed", "gust", "gust_rate", "turbulence", "swirl_size"):
         w[k] = _num(w.get(k), d["wind"][k], 0.0)
     w["seed"] = int(_num(w.get("seed"), 1))
+    w["on"] = bool(w.get("on", True))
     z = w.get("zone")
     if isinstance(z, dict):
         w["zone"] = {**z, "center": _vec3(z.get("center"), (0, 0, 0)), "radius": _num(z.get("radius"), 1.0, 1e-4),
@@ -566,7 +589,7 @@ def normalize(ext):
             c = dict(p.get("cloth") or {})
             pr = str(c.get("preset", "cotton")).lower()
             c["preset"] = pr if pr in CLOTH_PRESETS or pr == "custom" else "cotton"
-            for k in ("stretch", "bend", "thickness", "friction"):
+            for k in CLOTH_FIELDS:
                 c[k] = _num(c.get(k), 0.0, 0.0)
             c["self_collision"] = bool(c.get("self_collision", False))
             pins = dict(c.get("pins") or {})
@@ -584,6 +607,8 @@ def normalize(ext):
             h["damping"] = _num(h.get("damping"), 0.08, 0.0, 1.0)
             h["wind_response"] = _num(h.get("wind_response"), 1.0, 0.0, 4.0)
             h["collisions"] = bool(h.get("collisions", True))
+            sv = h.get("solver")
+            h["solver"] = {k: _num(v, None) for k, v in sv.items() if _num(v, None) is not None} if isinstance(sv, dict) else None
             g = dict(h.get("guides") or {})
             g["count"] = int(_num(g.get("count"), 0, 0))
             g["points_per_guide"] = int(_num(g.get("points_per_guide"), 0, 0))
@@ -607,14 +632,14 @@ def env_to_tessera(env):
     d = np.array(w["direction"], dtype=np.float64)
     n = np.linalg.norm(d)
     d = d / n if n > 1e-12 else np.zeros(3)
-    wind = d * float(w["speed"])
+    wind = d * float(w["speed"]) * (1.0 if w.get("on", True) else 0.0)
     floor = env["floor"]
     # Meadow's floor is a plane at `height` along up (+Y); Tessera's ground is z = height (+Z up)
     ground_z = float(floor["height"])
     return dict(
         gravity=[float(x) for x in yup_to_zup(g)],
         wind=[float(x) for x in yup_to_zup(wind)],
-        gust_amplitude=float(w["gust"]) * float(w["speed"]),     # m/s, Fluid mode 'Wind gusts'
+        gust_amplitude=float(w["gust"]) * float(w["speed"]) * (1.0 if w.get("on", True) else 0.0),   # m/s
         ground=bool(floor["on"]), ground_z=ground_z,
         quality=QUALITY.get(env.get("quality", "balanced"), 'BALANCED'),
         substeps=int(env.get("substeps", 2)),
@@ -632,9 +657,14 @@ def env_from_tessera(gravity, wind, ground, ground_z, quality='BALANCED', subste
     env = copy.deepcopy(base)
     env["gravity_on"] = gn > 1e-9
     env["gravity"] = [float(x) for x in (g if gn > 1e-9 else np.array(base["gravity"]))]
-    env["wind"]["speed"] = wn
     if wn > 1e-9:
         env["wind"]["direction"] = [float(x) for x in w / wn]
+        env["wind"]["speed"] = wn
+        env["wind"]["on"] = True
+    else:   # no wind in Tessera: off (the stored direction / speed stay for Meadow's toggle)
+        env["wind"]["on"] = False
+        if not extra:
+            env["wind"]["speed"] = 0.0
     env["floor"] = {"on": bool(ground), "height": float(ground_z)}
     env["quality"] = QUALITY_BACK.get(quality, "balanced")
     env["substeps"] = int(min(max(int(substeps), 1), 16))
@@ -642,27 +672,28 @@ def env_from_tessera(gravity, wind, ground, ground_z, quality='BALANCED', subste
 
 
 def cloth_to_tessera(c):
-    """Meadow cloth role -> Tessera garment fields (preset, follow_preset, overrides)."""
+    """Meadow cloth role -> Tessera garment fields (preset, follow_preset, values for every field)."""
     preset = CLOTH_PRESETS.get(c.get("preset"), None)
-    vals = {k: float(c.get(k) or 0.0) for k in ("stretch", "bend", "thickness", "friction")}
     key = preset or 'COTTON'
     ref = PRESET_VALUES[key]
+    vals = {k: float(c.get(k) or 0.0) for k in CLOTH_FIELDS}
     overrides = {k: v for k, v in vals.items() if v > 0.0 and not math.isclose(v, ref[k], rel_tol=1e-4)}
     out = dict(preset=key, follow_preset=(preset is not None and not overrides),
                self_collision=bool(c.get("self_collision", False)))
-    out["values"] = {k: (vals[k] if vals[k] > 0.0 else ref[k]) for k in vals}
+    out["values"] = {k: (vals[k] if vals[k] > 0.0 else ref[k]) for k in CLOTH_FIELDS}
     return out
 
 
-def cloth_from_tessera(preset, follow_preset, stretch, bend, thickness, friction, self_collision):
+def cloth_from_tessera(preset, follow_preset, values, self_collision):
+    """Tessera garment -> Meadow cloth fields.  ``values``: dict of CLOTH_FIELDS."""
     name = CLOTH_PRESETS_BACK.get(preset, "cotton")
     ref = PRESET_VALUES.get(preset, PRESET_VALUES['COTTON'])
-    vals = dict(stretch=float(stretch), bend=float(bend), thickness=float(thickness), friction=float(friction))
-    if follow_preset:
-        vals = dict(ref)
-    custom = any(not math.isclose(vals[k], ref[k], rel_tol=1e-4) for k in vals)
-    return {"preset": "custom" if custom else name, "stretch": vals["stretch"], "bend": vals["bend"],
-            "thickness": vals["thickness"], "friction": vals["friction"], "self_collision": bool(self_collision)}
+    vals = dict(ref) if follow_preset else {k: float(values.get(k, ref[k])) for k in CLOTH_FIELDS}
+    custom = any(not math.isclose(vals[k], ref[k], rel_tol=1e-4) for k in CLOTH_FIELDS)
+    out = {"preset": "custom" if custom else name}
+    out.update({k: vals[k] for k in CLOTH_FIELDS})
+    out["self_collision"] = bool(self_collision)
+    return out
 
 
 # Hair: Meadow stiffness (0 free .. 1 stiff groom hold) -> Tessera 'Curl / style memory';
@@ -672,13 +703,22 @@ HAIR_WIND_DRAG = 0.8
 
 
 def hair_to_tessera(h):
-    return dict(rest_shape=float(h["stiffness"]), damping=float(min(max(1.0 - h["damping"], 0.0), 1.0)),
-                wind_drag=HAIR_WIND_DRAG * float(h["wind_response"]), collisions=bool(h["collisions"]))
+    """Meadow hair role -> Tessera hair settings.  ``hair.solver`` values (Tessera's own names),
+    when present, win over the values derived from the role."""
+    out = dict(rest_shape=float(h["stiffness"]), damping=float(min(max(1.0 - h["damping"], 0.0), 1.0)),
+               wind_drag=HAIR_WIND_DRAG * float(h["wind_response"]), collisions=bool(h["collisions"]))
+    for k, v in (h.get("solver") or {}).items():
+        if k in HAIR_SOLVER_FIELDS:
+            out[k] = int(round(v)) if k == "substeps" else float(v)
+    return out
 
 
-def hair_from_tessera(rest_shape, damping, wind_drag, collisions):
-    return {"stiffness": float(min(max(rest_shape, 0.0), 1.0)), "damping": float(min(max(1.0 - damping, 0.0), 1.0)),
-            "wind_response": float(min(max(wind_drag / HAIR_WIND_DRAG, 0.0), 4.0)), "collisions": bool(collisions)}
+def hair_from_tessera(rest_shape, damping, wind_drag, collisions, solver=None):
+    out = {"stiffness": float(min(max(rest_shape, 0.0), 1.0)), "damping": float(min(max(1.0 - damping, 0.0), 1.0)),
+           "wind_response": float(min(max(wind_drag / HAIR_WIND_DRAG, 0.0), 4.0)), "collisions": bool(collisions)}
+    if solver:
+        out["solver"] = {k: float(v) for k, v in solver.items()}
+    return out
 
 
 # ============================================================================ morph-target bake writer
@@ -702,7 +742,7 @@ def add_morph_bake(doc, bb, mesh_index, deltas_per_prim, frames, fps, frame_star
             targets.append({"POSITION": bb.accessor(D[k], "VEC3", minmax=True)})
         prim["targets"] = targets
     mesh["weights"] = [0.0] * F
-    mesh.setdefault("extras", {})["targetNames"] = list(names or ["Meadow %04d" % f for f in frames])
+    mesh.setdefault("extras", {})["targetNames"] = list(names or ["Frame %d" % f for f in frames])
     if node_index is None:
         node_index = next(i for i, n in enumerate(doc.get("nodes", [])) if n.get("mesh") == mesh_index)
     times = np.array([(f - frame_start) / float(fps) for f in frames], dtype=np.float32)

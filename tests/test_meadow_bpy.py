@@ -247,9 +247,84 @@ for path in samples:
         for line in r["report"]:
             print("     ", line)
         ok(good, msg)
-        rt = os.path.join(tmpd, "rt_" + os.path.basename(path))
+        name = os.path.basename(path)
+        sc = bpy.context.scene
+        d, b = MG.read_glb(path)
+        W = MG.node_world_matrices(d)
+        frames = MG.baked_frames(ext)
+        probe = sorted({frames[0], frames[len(frames) // 2], frames[-1]})
+        ok(sc.render.fps == ext["fps"] and sc.frame_start == ext["frame_start"] and sc.frame_end == ext["frame_end"],
+           "%s: scene rate and range from the file" % name)
+        want = {}
+        for p in ext["pieces"]:
+            ob = r["nodes"].get(p["node"])
+            mi = d["nodes"][p["node"]].get("mesh")
+            if p["role"] == "cloth" and p["cloth"]["baked_morph_targets"]:
+                P, _T = MG.mesh_geometry(d, b, mi)
+                D = MG.read_morph_bake(d, b, mi)
+                g = next(g for g in sc.arc_flow_cloth.garments if g.obj == ob)
+                pw = MG.read_accessor(d, b, p["cloth"]["pin_weights"]) if p["cloth"]["pin_weights"] is not None else None
+                vg = ob.vertex_groups.get(g.pin_group)
+                npins = sum(1 for v in ob.data.vertices for gg in v.groups if vg and gg.group == vg.index and gg.weight >= 0.5)
+                ok(g.preset == MG.CLOTH_PRESETS.get(p["cloth"]["preset"], 'COTTON') and
+                   (pw is None or npins == int((pw >= 0.5).sum())),
+                   "%s: %s is a %s garment with %d pins" % (name, ob.name, g.preset, npins))
+                for f in probe:
+                    k = MG.sample_index(f, ext["frame_start"], ext["frame_step"], len(D))
+                    want.setdefault(f, []).append(("cloth", ob, MG.yup_to_zup(MI._xform(W[p["node"]], P + D[k]))))
+            if p["role"] == "hair":
+                gg = p["hair"]["guides"]
+                hob = next(o for o in r["objects"] if o.type == 'CURVES' and o.parent == ob) if any(
+                    o.type == 'CURVES' and o.parent == ob for o in r["objects"]) else bpy.data.objects.get("%s Hair" % ob.name)
+                hp = sc.arc_flow_hair
+                sv = p["hair"].get("solver") or {}
+                ok(hp.hair == hob and (not sv or abs(hp.damping - sv.get("damping", hp.damping)) < 1e-5)
+                   and (not sv or abs(hp.collision_radius - sv.get("collision_radius", hp.collision_radius)) < 1e-6),
+                   "%s: hair settings from hair.solver" % name)
+                if gg["baked_points"] is not None:
+                    B = MG.read_accessor(d, b, gg["baked_points"]).reshape(-1, gg["count"] * gg["points_per_guide"], 3)
+                    for f in probe:
+                        k = MG.sample_index(f, ext["frame_start"], ext["frame_step"], len(B))
+                        want.setdefault(f, []).append(("hair", hob, MG.yup_to_zup(MI._xform(W[p["node"]], B[k]))))
+        worst = 0.0
+        states = {}
+        for f in probe:
+            sc.frame_set(f)
+            for kind, ob, X in want.get(f, []):
+                got = eval_world(ob) if kind == "cloth" else curves_world(ob)
+                worst = max(worst, float(np.abs(got - X).max()))
+                states[(f, ob.name)] = got.copy()
+        ok(worst < 1e-4, "%s: frames %s play the file's bake (max err %.1e)" % (name, probe, worst))
+        rt = os.path.join(tmpd, "rt_" + name)
         MI.export_meadow(bpy.context, rt)
-        ok(MG.get_extension(MG.read_glb(rt)[0]) is not None, "%s: exports back with the extension" % os.path.basename(path))
+        drt, brt = MG.read_glb(rt)
+        xrt = MG.get_extension(drt)
+        good = xrt is not None and xrt.get("units") == "meter" and xrt.get("up") == "+Y"
+        for p0, p1 in zip(sorted(ext["pieces"], key=lambda q: q.get("name", "")), sorted(xrt["pieces"] if xrt else [], key=lambda q: q.get("name", ""))):
+            good &= p0.get("name") == p1.get("name") and p0["role"] == p1["role"]
+            if p0["role"] == "cloth":
+                c0, c1 = p0["cloth"], p1["cloth"]
+                good &= all(abs(c0[k] - c1[k]) < 1e-4 * max(1.0, abs(c0[k])) for k in ("stretch", "shear", "density", "drag", "lift"))
+                good &= c1.get("morph_targets") == c0.get("morph_targets") and c1["pins"] == c0["pins"]
+                prim = drt["meshes"][drt["nodes"][p1["node"]]["mesh"]]["primitives"][0]
+                good &= prim["attributes"].get(MI.PIN_ATTR) == c1["pin_weights"]
+            if p0["role"] == "hair":
+                good &= abs(p1["hair"]["solver"]["damping"] - p0["hair"]["solver"]["damping"]) < 1e-5
+                good &= p1["hair"]["guides"]["baked_frames"] == p0["hair"]["guides"]["baked_frames"]
+        good &= xrt["environment"]["wind"]["on"] == ext["environment"]["wind"]["on"] and \
+            xrt["environment"]["wind"]["seed"] == ext["environment"]["wind"]["seed"]
+        ok(good, "%s: exports back with the extension (names, cloth extras, pins attribute, hair solver, wind)" % name)
+        fresh()
+        MI.import_meadow(bpy.context, rt)
+        sc = bpy.context.scene
+        worst = 0.0
+        for (f, obname), X in states.items():
+            sc.frame_set(f)
+            ob = bpy.data.objects.get(obname)
+            got = curves_world(ob) if ob.type == 'CURVES' else eval_world(ob)
+            worst = max(worst, float(np.abs(got - X).max()))
+        ok(states and worst < 1e-3, "%s: export + re-import plays the same frames (max err %.1e)" % (name, worst))
+        os.remove(rt)
     except Exception as ex:
         import traceback
         traceback.print_exc()
