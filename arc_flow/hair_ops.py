@@ -577,7 +577,8 @@ def stop_live(scene=None):
         except Exception:
             pass
     if scene is not None:
-        scene.arc_flow_hair.live = False if scene.arc_flow_hair.live else False
+        if scene.arc_flow_hair.live:   # the property's update calls stop_live again; set only on a change
+            scene.arc_flow_hair.live = False
         scene.arc_flow_hair.status = "Stopped"
 
 

@@ -13,7 +13,7 @@
   <img alt="Blender 5.2.3+" src="https://img.shields.io/badge/Blender-5.2.3%2B-orange">
   <img alt="Tested on 5.3.0" src="https://img.shields.io/badge/tested-5.2.3%20LTS%20%7C%205.3.0-blue">
   <img alt="License GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-green">
-  <img alt="Version 0.6.1" src="https://img.shields.io/badge/version-0.6.1-informational">
+  <img alt="Version 0.7.0" src="https://img.shields.io/badge/version-0.7.0-informational">
 </p>
 
 <p align="center">
@@ -55,6 +55,18 @@ The Hair category lives in its own Tessera N-panel card (`draw_hair_tab`) so it 
   <img src="docs/renders/hair_solver_preview.png" width="70%" alt="Tessera Projection Hair: a clay studio bust with a dense auburn Principled Hair groom and a colliding hand">
 </p>
 <p align="center"><i>Hair Groom Example: a stylized clay bust with clumped auburn Empty Hair Curves, rich Principled Hair BSDF highlights, and elastic collision parting around a hand.</i></p>
+
+## Meadow Sculpt: move physics between Meadow Sculpt and Blender
+
+Meadow Sculpt (the Android / desktop sculpting app) shares Tessera's physics: scene environment (gravity, gusty wind, air drag, floor), per-piece roles (collider, cloth with fabric presets and pins, hair / fur guides) and baked frames. Both sides exchange them as a plain glTF binary with a `MEADOW_tessera_physics` extension, so an asset continues where it left off in either app.
+
+- **File > Import > Meadow Sculpt (.glb)** (also *Import .glb* in the Meadow Sculpt box on the Cloth and Hair tabs): Blender's bundled glTF importer loads the meshes, then Tessera reads the extension and sets up the Environment (gravity, wind, gusts, floor), cloth garments with the matching preset, stretch / bend / thickness / friction, self-collision and a `ClothPins` vertex group, colliders, and the fur guides as **Empty Hair Curves** bound to their piece (surface, parent, root face / barycentric attributes) with the Tessera Hair settings. The scene takes the file's frame rate and range.
+- **Baked motion plays straight away.** Cloth bakes arrive as shape keys stepped by an action (the stock importer's morph-target support); hair bakes are stored on the curves as `meadow_bake_#####` point attributes (saved in the .blend) and replayed on frame change. Scrub the timeline and you see the same motion as in Meadow Sculpt.
+- **Continue from This Frame** hands the cloth and hair state at the current frame (positions and velocities) to the Tessera solvers and simulates to the end of the range, keeping the earlier frames. **Clear Bake** removes the baked keys / frames so live mode and Tessera's own bakes start from the rest pose.
+- **File > Export > Meadow Sculpt (.glb)**: Blender's glTF exporter plus the extension written from Tessera's settings: cloth bakes as morph targets with a STEP animation, pins, hair guides (rest points, root faces, baked points, resampled to a fixed point count), environment and roles. Fields Tessera has no control for (turbulence, gust rate, seed, wind zone, air drag) are kept from the imported file. Bakes over about 256 MB are thinned to every Nth frame (`frame_step`).
+- Without the add-on the same file still opens in any glTF viewer or Blender's own importer (meshes and the cloth animation).
+
+Tessera simulates one hair groom at a time: with several hair pieces the first is active and the others are tagged for the Hair card. Format details: `arc_flow/core/meadow_gltf.py` and `docs/formats/meadow-tessera-gltf.md` in the Meadow Sculpt repository.
 
 ## Projection Remesh
 
@@ -183,7 +195,7 @@ The fluid solver is NumPy on the CPU: frame times grow with particle count and i
 
 ## Install
 
-1. Download `tessera_projection-0.6.1.zip` from this repository's Releases (or, once approved, from extensions.blender.org: **Edit > Preferences > Get Extensions**, search *Tessera Projection*). Do not unzip it.
+1. Download `tessera_projection-0.7.0.zip` from this repository's Releases (or, once approved, from extensions.blender.org: **Edit > Preferences > Get Extensions**, search *Tessera Projection*). Do not unzip it.
 2. In Blender 5.2.3 or newer: **Edit > Preferences > Get Extensions > (v) menu, top right > Install from Disk**, pick the zip.
 3. Open the 3D Viewport sidebar (**N**), tab **Tessera**. Inside it, use the vertical tab rail (Remesh, Fluid, Combustion, Hair, Cloth, Examples) to switch category; other categories stay active.
 

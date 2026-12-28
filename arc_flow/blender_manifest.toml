@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "tessera_projection"
-version = "0.6.1"
+version = "0.7.0"
 name = "Tessera Projection"
 tagline = "Collision, Boolean and quad-remesh projection for any mesh"
 maintainer = "Radical Deepscale LLC (DART Meadow)"
@@ -22,4 +22,4 @@ copyright = [
 tags = ["Physics", "Mesh", "Modeling", "Animation", "Geometry Nodes", "Render"]
 
 [permissions]
-files = "Read and write simulation cache files chosen by the user"
+files = "Read and write simulation caches and Meadow Sculpt .glb files"

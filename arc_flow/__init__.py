@@ -15,6 +15,7 @@ from . import shader_ops  # realistic shader presets (water, glass, lava, smoke 
 from . import hair_ops, hair_panel, hair_props, hair_gn  # Tessera Projection Hair (Empty Hair Curves)
 from . import cloth_props, cloth_ops, cloth_panel  # real-time fluid-coupled cloth solver
 from .cloth_panel import draw_cloth_tab  # noqa: F401  (mounted by the vertical-tab UI)
+from . import meadow_io  # Meadow Sculpt .glb import / export (MEADOW_tessera_physics)
 from . import ui_tabs  # vertical N-panel tab rail (Remesh / Fluid / Combustion / Hair / Cloth / Examples)
 
 
@@ -33,11 +34,13 @@ def register():
     shader_ops.register()
     hair_props.register(); hair_ops.register(); hair_panel.register(); hair_gn.register()
     cloth_props.register(); cloth_ops.register(); cloth_panel.register()
+    meadow_io.register()
     ui_tabs.register()  # last so hosted panel polls can be wrapped after every category is registered
 
 
 def unregister():
     ui_tabs.unregister()
+    meadow_io.unregister()
     cloth_panel.unregister(); cloth_ops.unregister(); cloth_props.unregister()
     hair_gn.unregister(); hair_panel.unregister(); hair_ops.unregister(); hair_props.unregister()
     shader_ops.unregister()

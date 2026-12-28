@@ -22,7 +22,7 @@ blender -b --python tests/test_blender.py -- --installed
 Manifest checklist (`arc_flow/blender_manifest.toml`): `id` stays `tessera_projection` forever; bump `version` for every upload
 (the platform rejects a version number it already has); `tagline` at most 64 characters, no trailing period; `license`
 is an SPDX id (`GPL-3.0-or-later`); `tags` must come from the platform list (validated by `extension validate`);
-`blender_version_min` is the oldest Blender actually tested (5.2.3); `[permissions]` lists only `files` (cache read/write).
+`blender_version_min` is the oldest Blender actually tested (5.2.3); `[permissions]` lists only `files` (cache and Meadow Sculpt .glb read/write).
 
 ## 2. First submission (new extension): web UI
 

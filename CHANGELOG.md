@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+- **Meadow Sculpt interchange** (`meadow_io.py`, `core/meadow_gltf.py`). *File > Import > Meadow Sculpt (.glb)* runs Blender's glTF importer and reads the `MEADOW_tessera_physics` extension: Environment gravity / wind / gusts / floor, cloth garments (preset, overrides, self-collision, `ClothPins` from pin weights or the pin height), colliders, fur guides as Empty Hair Curves bound to their piece; the scene takes the file's frame rate and range. Cloth bakes play as shape keys (the importer's action is moved onto the file's frame range), hair bakes are stored as curve point attributes and replayed on frame change. *Continue from This Frame* resumes both with the Tessera solvers; *Clear Bake* removes the bake. *File > Export > Meadow Sculpt (.glb)* writes the glTF plus the extension (cloth bakes as morph targets with a STEP animation, pins, hair guides with root faces / barycentrics and baked points, environment, roles). Buttons in a Meadow Sculpt box on the Cloth and Hair tabs.
+- Fixed: stopping live hair could recurse without end (the Live property's update called `stop_live`, which set the property again).
+- Tests: `tests/test_meadow_gltf.py` (pure Python), `tests/test_meadow_bpy.py` (headless, run on Blender 5.2.3 LTS and 5.3.1 through the `bpy` module), sample builder `tests/meadow_samples.py`.
+
 ## 0.6.1
 Package imported from the build served on extensions.blender.org (`outside-updates/0.6.1/`).
 - **Shared collision-body registry** (`asset_colliders.py`): Cloth garments, Hair colliders / scalps, Fluid / Combustion colliders and Wind-tunnel bodies are all Tessera collision bodies that collide with themselves in their own solver and with every other solver's bodies.
