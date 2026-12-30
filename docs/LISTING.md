@@ -1,25 +1,27 @@
-# extensions.blender.org listing: Tessera Projection 0.5.0
+# extensions.blender.org listing: Tessera Projection 0.6.1 and 0.7.0
 
-Copy-paste material for the new listing. Everything below comes from README.md, CHANGELOG.md and docs/TECHNICAL.md / SHADERS.md; numbers are only the measured ones.
+Copy-paste material for the listing. Everything below comes from README.md, CHANGELOG.md, docs/TECHNICAL.md / SHADERS.md and the add-on's own settings; numbers are only the measured ones.
+
+**Which version can use what.** The description in section 2 is true for 0.6.1, the version last recorded as served on the platform, so it can be pasted right away. Two things wait for the 0.7.0 upload: the *Meadow Sculpt* block (section 2b) and the new tagline and permission text, which the platform reads from the manifest in the zip.
 
 ## 1. Tagline and short description
 
-Tagline (manifest, max 64 characters, no trailing period; current text is 57 characters):
+Tagline (manifest, max 64 characters, no trailing period; current text is 60 characters):
 
 ```
-Collision, Boolean and quad-remesh projection for any mesh
+Collision, remesh, Boolean, fluid, cloth and hair projection
 ```
 
 Short description (summary field on the listing):
 
-> Project a mesh against itself and its neighbours: a quad remesh with symmetrize, cavity Boolean projection, and a particle-based computational fluid dynamics engine (fluid and combustion) with shader presets, a wind tunnel and Geometry Nodes sockets.
+> Project a mesh against itself and its neighbours: a quad remesh with symmetrize, cavity Boolean projection, a particle-based computational fluid dynamics engine (fluid and combustion) with shader presets and a wind tunnel, and live physics for hair curves and cloth, with Geometry Nodes sockets.
 
 ## 2. Full description (Markdown, paste into the listing)
 
 ```markdown
 # Tessera Projection
 
-A Level Of Tessellation system in which a mesh is projected against itself and against its neighbours. That projection (**LOTBCBP**, Level Of Tessellation Boolean Collision Body Projection) gives every object a collision body whose resolution follows its geometry, finds where cavities connect and measures its own surface. The same math drives the tools below. Open the 3D Viewport sidebar (N), tab **Tessera**.
+A Level Of Tessellation system in which a mesh is projected against itself and against its neighbours. That projection (**LOTBCBP**, Level Of Tessellation Boolean Collision Body Projection) gives every object a collision body whose resolution follows its geometry, finds where cavities connect and measures its own surface. The same math drives the tools below. Open the 3D Viewport sidebar (N), tab **Tessera**, and pick a category on the vertical tab rail: Remesh, Fluid, Combustion, Hair, Cloth or Examples. Switching tabs never stops what is running in another one.
 
 ## Projection Remesh
 A quad remesh operator (it never touches the original or its modifiers).
@@ -38,6 +40,26 @@ Turn any mesh into a self-initialising fluid (mass, volume, density, temperature
 - **Transmutation and phase change**: water to steam, crystals growing from nuclei at the walls (and melting again), burning, rust, with latent heat bookkeeping and smooth blending. Steam and smoke are soft volumes.
 - Two-way gas pressure with liquids and walls; viscosity surfaces and emission surfaces; Add Fluid Volume; any geometry (mesh, curve, text, metaball, particle system) as Container or Shape with spawn modes and a density control; several independent assets that mix and react.
 
+## Hair
+Physics for Blender's native **Empty Hair Curves**. Paint and style the groom with Blender's own curves tools, or start from *Add Empty Hair Curves* or the *Hair Groom Example*, then let Tessera move it.
+- **Live simulation** in the viewport while you pose an armature, move the scalp or play the animation. Roots stay on the scalp, also when it deforms.
+- **Style memory**: strands keep their length and remember their curl, with separate stiffness at the root and the tip.
+- **Collision** with a head, body or environment mesh, and between strands (on by default), with resolution controls.
+- **Wind**: strands follow the Environment wind, and the airflow of a running Fluid mode scene.
+- **Guides and children**: simulate a share of the strands (25 % by default) and let the rest follow.
+- **Bake and export**: a `.npz` point cache, Alembic, and a game-engine package (rest curves, guide weights, stiffness, collision data) meant for Unreal, Unity or web engines.
+
+## Cloth
+Turn any mesh into a garment that hangs, folds and collides.
+- **Fabric presets**: Silk, Cotton, Denim, Leather and Cape, or set stretch, shear, bend, damping, thickness and friction yourself.
+- **Pins**: automatic pins on the top edge, shoulders or waist, or your own vertex group. Pins can follow an armature.
+- **Collision** with bodies you add, and with the garment itself (on by default).
+- **Live simulation** in the viewport while you pose the rig or move colliders, with three quality levels: Real-time, Balanced and High detail.
+- **Wind** from the Environment, or the airflow of a running Fluid mode scene.
+- **Bake and export**: shape keys, a `.npz` point cache, Alembic, and a game-engine package (rest mesh, pin weights, stiffness, colliders).
+
+Garments, hair, fluid colliders and wind tunnel bodies share one collision list, so they can meet in the same scene.
+
 ## Combustion
 Self-initialising systems of tanks, channels and chambers: parts are grouped into independent systems, roles are detected automatically. Per-engine chain with its own throat, choked flow and thrust, finite fills, leaks, plugs, thermal and stress colouring, and Good / Bad examples (single engine, twin engines with a crossfeed channel) built from Blender's default primitives (Tessera > Examples).
 
@@ -51,7 +73,7 @@ Earth, Mars, Venus, Titan, Jupiter and Moon atmospheres with editable gas mixes,
 Cycles and EEVEE materials with exposed parameters: water, sea, glass (two variants), oil, honey, syrup, milk, wax, lava, mercury, metal, slime, blood, ice, crystal, smoke, steam, soot, flame, plasma, gas.
 
 ## Wind tunnel and thermal readback
-A wind tunnel builder (atmosphere presets, a procedural aircraft stand-in, collision bodies) and surface temperature written to point/face attributes and colour, with an optional colour bar and optional heat feedback into the fluid.
+A wind tunnel builder (atmosphere presets, a procedural aircraft stand-in, collision bodies) and surface temperature written to point/face attributes and colour, with an optional colour bar and optional heat feedback into the fluid. Wind speeds go up to 1200 m/s, with friction heating on leading edges and an example fighter to try it on.
 
 ## Geometry Nodes
 Everything the panels control is also a socket or attribute: reusable node groups (Fluid Source, Particle Cloud, Surface, Thermal, Environment, Fluid Spawn, per-fluid groups) with a Tessera entry in the Add menu.
@@ -61,6 +83,8 @@ Blender 5.3.0 headless on a shared 2-core Linux machine (timings are rough):
 - Projection Remesh: 98k triangles in 1.4 s; 991k in 13.6 s; 3.97M in 83.7 s (fast path, about 5.4 GB RAM).
 - Collision field: 2000 near-surface queries on 99k triangles in 0.24 s; build at resolution 40 on 99k triangles in 10 to 18 s.
 - Fluid mode: 0.24 s per frame at 5,162 particles, 0.75 s at 18,900. The solver is NumPy on the CPU and is not real time.
+- Hair (solver alone, outside Blender, 4-core Linux machine): 29 ms per step for 64 strands of 10 points, 171 ms for 256 strands of 16 points.
+- Cloth (same machine, 625-vertex cape, Real-time level): 12 ms per step with self-collision off, about 0.36 s with it on, which is the default.
 
 ## Limitations
 See the list below this description on the listing page, or docs/LISTING.md in the repository.
@@ -69,6 +93,18 @@ Created by Justin Craig Venable, Radical Deepscale LLC (DART Meadow). GPL-3.0-or
 ```
 
 (Paste the Limitations section of this file at the end of the listing description; the platform shows one text.)
+
+## 2b. Add this block with the 0.7.0 upload, not before
+
+It goes after *Cloth*. Version 0.6.1 does not have this feature.
+
+```markdown
+## Meadow Sculpt files
+Move physics between Blender and the Meadow Sculpt sculpting app as a plain `.glb` file.
+- *File > Import > Meadow Sculpt (.glb)* brings in the meshes, cloth garments with their pins, colliders, fur guides as hair curves, wind and gravity. Baked motion plays straight away.
+- *Continue from This Frame* carries on simulating from where the file stops.
+- *File > Export > Meadow Sculpt (.glb)* writes it all back. The meshes and cloth animation also open in other glTF viewers.
+```
 
 ## 3. Limitations (be explicit on the listing)
 
@@ -81,8 +117,12 @@ Created by Justin Craig Venable, Radical Deepscale LLC (DART Meadow). GPL-3.0-or
 - EEVEE: shaders are provided for Cycles and EEVEE, but only Cycles has been render-verified; there is no EEVEE render check yet. Cycles has a per-closure budget that heavy presets can hit.
 - Not supported as containers: bare point clouds and hair. Hair and other particle systems work as Shape sources only (a fluid particle at every live particle, read when Build runs). Branching channel containers use overlapping tubes without smooth junctions.
 - Thermal readback / wind tunnel: no conjugate heat transfer, flat-plate convection correlation rather than a resolved boundary layer, the aircraft is a procedural stand-in that receives no aerodynamic forces, and particle speed is clamped (raised to 1.5x the wind; above about 20 m/s more substeps are needed).
+- Hair: one groom is simulated at a time. The solver is NumPy on the CPU, so the frame rate falls quickly as strands and points are added (see Measured performance); lower the guide ratio or the points per strand for live work, and bake dense grooms.
+- Cloth: the solver is NumPy on the CPU as well. Self-collision is by far the slowest part, so for live work use the Real-time level and turn self-collision off, then turn it on for the bake.
+- Wind and fluid push hair and cloth; hair and cloth do not push the fluid back.
+- The game-engine packages are data files (JSON and NumPy) for an importer of your own; there is no Unreal or Unity plug-in.
 - Geometry Nodes pressure is an estimate, not the solver's projection pressure; composition is exposed as colour and fluid id, not as a species vector.
-- Verified headless on Blender 5.2.3 and 5.3.0 only. Interactive UI sessions and GPU render checks are still to do. Large meshes need RAM (3.97M triangles used about 5.4 GB).
+- Automated tests run without the Blender window, on 5.2.3 and 5.3.0. The dedicated Hair and Cloth tests are recorded on Blender 4.2.3 only. GPU render checks are still to do. Large meshes need RAM (3.97M triangles used about 5.4 GB).
 
 ## 4. Tags and permissions
 
@@ -90,22 +130,32 @@ Allowed add-on tags (verified against docs.blender.org/manual/en/dev/advanced/ex
 
 Current manifest tags: `Physics`, `Mesh`, `Modeling`, `Animation`, `Geometry Nodes`, `Render` (all valid). Suggested better set, since remeshing is a headline tool (change in `arc_flow/blender_manifest.toml` only if you agree): `Physics`, `Mesh`, `Modeling`, `Geometry Nodes`, `Material`.
 
-Permission `files` (manifest text, shown to users; the platform wants it short, starting with a capital and no trailing period):
+Permission `files` (manifest text, shown to users; the platform wants it short, starting with a capital and no trailing period). This is the 0.7.0 text; 0.6.1 says "Read and write simulation cache files chosen by the user":
 
 ```
-Read and write simulation cache files chosen by the user
+Read and write simulation caches and Meadow Sculpt .glb files
 ```
 
-Justification for the reviewer (paste in the submission notes): "The extension writes and reads simulation cache files (compressed NumPy `.npz` snapshots, plus optional PLY point-sequence exports) in a folder the user picks (default `arcflow_cache` next to the .blend), so a baked fluid or combustion run can be replayed without re-solving. It reads the cache back to resume or replay. No other files are read or written, nothing is written outside the chosen folder, there is no network access, no subprocess and no downloaded code."
+Justification for the reviewer (paste in the submission notes for 0.7.0): "The extension writes and reads simulation files in folders the user picks (by default next to the .blend): compressed NumPy `.npz` caches, optional PLY point sequences, optional Alembic files, and game-engine packages (JSON and `.npz`) for hair and cloth. It imports and exports Meadow Sculpt `.glb` files at a path the user chooses, and uses a temporary `.glb` in the system temp folder while Blender's own glTF importer or exporter runs. There is no network access, no subprocess and no downloaded code."
 
-(Verified against `arc_flow/cachefile.py`: `.npz` cache and PLY export.)
+(Checked against `cachefile.py`, `cloth_ops.py`, `hair_ops.py`, `core/hair_solver.py` and `meadow_io.py` in `arc_flow/`.)
 
 ## 5. Links
 
 - Support: https://github.com/DART-Skyboard/tessera-projection/issues
 - Website: https://github.com/DART-Skyboard/tessera-projection (manifest `website`)
 
-## 6. Release notes for 0.5.0 (first version on the platform)
+## 6. Release notes
+
+### 0.7.0 (paste with the upload)
+
+```markdown
+- Meadow Sculpt files: import and export `.glb` files with cloth, pins, colliders, fur guides, wind and baked motion, and continue the simulation from any frame.
+- Fixed: stopping live hair could loop without end.
+- The listing now covers Hair and Cloth, which arrived in 0.6.
+```
+
+### 0.5.0 (first version on the platform)
 
 ```markdown
 First release on extensions.blender.org.
@@ -140,15 +190,17 @@ Filenames are the planned names in `docs/gallery/`; the shots worker writes them
 | 11 | gallery/11_wind_tunnel.png | docs/renders/windtunnel_thermal.png | Wind tunnel with surface thermal readback |
 | 12 | gallery/12_panel.png | (screenshot of the Tessera sidebar) | The Tessera tab: Examples, Remesh, Fluid, Environment |
 | 13 | gallery/13_geometry_nodes.png | (screenshot of a Tessera node group) | Geometry Nodes sockets and Tessera node groups |
+| 14 | (new) | docs/renders/hair_solver_preview.png | Hair: live physics on Blender's own hair curves, with collision |
+| 15 | (new) | docs/renders/cloth_cape_beauty.png | Cloth: a pinned cape draped over a body |
 
 Platform image rules to check at upload: PNG or JPEG, first image becomes the thumbnail, landscape 16:9 preferred, keep each under the size limit shown on the upload form.
 
 ## 8. Pre-submission checklist
 
-- [ ] `./build.sh` passes (runs `blender --command extension validate arc_flow` and `extension build`); zip is `dist/tessera_projection-0.5.0.zip` (name = `<id>-<version>.zip`).
-- [ ] Manifest: `id = "tessera_projection"` (never changes after the first upload; note PUBLISHING.md still says `arc_flow`, outdated), `version = "0.5.0"`, `type = "add-on"`, tagline 57 characters without a period, `license = ["SPDX:GPL-3.0-or-later"]`, `blender_version_min = "5.2.3"`, tags from the list above, `[permissions] files` only.
+- [ ] `./build.sh` passes (runs `blender --command extension validate arc_flow` and `extension build`); zip is `dist/tessera_projection-0.7.0.zip` (name = `<id>-<version>.zip`).
+- [ ] Manifest: `id = "tessera_projection"` (never changes after the first upload; note PUBLISHING.md still says `arc_flow`, outdated), `version = "0.7.0"`, `type = "add-on"`, tagline 60 characters without a period, `license = ["SPDX:GPL-3.0-or-later"]`, `blender_version_min = "5.2.3"`, tags from the list above, `[permissions] files` only.
 - [ ] Zip contents: the code and `library/tessera_nodes.blend` (a node-group data file, not a binary executable); no `.so/.dll/.exe/.pyd/.whl`, no `__pycache__`, no cache folder, no tokens. `arcflow_cache/` is outside `arc_flow/` and is not shipped.
-- [ ] Clean-config install test: set `BLENDER_USER_CONFIG`, `BLENDER_USER_SCRIPTS`, `BLENDER_USER_EXTENSIONS` to temp dirs, `blender -b --command extension install-file -r user_default --enable dist/tessera_projection-0.5.0.zip`, then run the tests with `--installed`.
+- [ ] Clean-config install test: set `BLENDER_USER_CONFIG`, `BLENDER_USER_SCRIPTS`, `BLENDER_USER_EXTENSIONS` to temp dirs, `blender -b --command extension install-file -r user_default --enable dist/tessera_projection-0.7.0.zip`, then run the tests with `--installed`.
 - [ ] Description, limitations, release notes and screenshots from this file pasted; images match the gallery table.
 - [ ] Support link and website set; LICENSE present in the zip or repo.
 - [ ] What the review checks: GPL-compatible license, no obfuscated or minified code, permissions match what the code does (files only; no network, no subprocess), no bundled binaries or wheels, code quality and add-on guidelines (https://developer.blender.org/docs/handbook/extensions/addon_guidelines/), clean registration and unregistration, sensible listing text and images, and no claims the extension cannot back up (hence the Limitations list). Answer reviewer comments on the extension page; a changed zip needs a new version number.

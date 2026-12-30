@@ -3,7 +3,7 @@ schema_version = "1.0.0"
 id = "tessera_projection"
 version = "0.7.0"
 name = "Tessera Projection"
-tagline = "Collision, Boolean and quad-remesh projection for any mesh"
+tagline = "Collision, remesh, Boolean, fluid, cloth and hair projection"
 maintainer = "Radical Deepscale LLC (DART Meadow)"
 type = "add-on"
 
