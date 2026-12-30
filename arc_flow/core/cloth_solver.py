@@ -225,6 +225,93 @@ def _color_groups(indices, nverts):
     return [np.nonzero(colors == c)[0] for c in range(int(colors.max()) + 1)]
 
 
+def _in_sorted(keys, q):
+    """Boolean mask: which entries of ``q`` occur in the sorted 1-D array ``keys``."""
+    if len(keys) == 0 or len(q) == 0:
+        return np.zeros(len(q), bool)
+    k = np.searchsorted(keys, q)
+    k[k == len(keys)] = 0
+    return keys[k] == q
+
+
+def _expand(start, count):
+    """Concatenate the integer ranges start[i] .. start[i]+count[i]-1.  Returns (owner, value)."""
+    owner = np.repeat(np.arange(len(count), dtype=np.int64), count)
+    first = np.cumsum(count) - count
+    return owner, start[owner] + np.arange(len(owner), dtype=np.int64) - first[owner]
+
+
+def _cells(p, size):
+    """floor(p / size) as int64; non-finite or absurdly distant points get valid=False."""
+    f = np.floor(p / size)
+    with np.errstate(invalid='ignore'):
+        ok = (np.abs(f) < 2.0 ** 50).all(axis=1)   # NaN compares False
+    f[~ok] = 0.0
+    return f.astype(np.int64), ok
+
+
+def _box_join(cell, lo, hi, chunk=1 << 20):
+    """All (box, point) index pairs with lo[box] <= cell[point] <= hi[box] on every axis.
+
+    ``cell`` (P,3), ``lo`` / ``hi`` (B,3) are integer grid coordinates.  Points are binned in a
+    coarse grid about as large as a typical box, so each box looks at a few bins however fine
+    the underlying cells are, and candidates get the exact integer test."""
+    none = np.zeros(0, np.int64), np.zeros(0, np.int64)
+    if len(cell) == 0 or len(lo) == 0:
+        return none
+    cmin, cmax = cell.min(axis=0), cell.max(axis=0)
+    live = np.nonzero(((lo <= cmax) & (hi >= cmin) & (lo <= hi)).all(axis=1))[0]
+    if len(live) == 0:
+        return none
+    lo, hi = np.maximum(lo[live], cmin), np.minimum(hi[live], cmax)
+    G = np.maximum(1, np.ceil((hi - lo + 1).mean(axis=0)).astype(np.int64))
+    span = [int(v) for v in (cmax - cmin)]
+    dims = [span[k] // int(G[k]) + 1 for k in range(3)]
+    while dims[0] * dims[1] * dims[2] >= 2 ** 62:   # cloth has blown apart: coarsen until keys fit
+        G = G * 2
+        dims = [span[k] // int(G[k]) + 1 for k in range(3)]
+    _dx, dy, dz = dims
+    g = (cell - cmin) // G
+    key = (g[:, 0] * dy + g[:, 1]) * dz + g[:, 2]
+    order = np.argsort(key, kind='stable')
+    skey = key[order]
+    glo, ghi = (lo - cmin) // G, (hi - cmin) // G
+    ext = ghi - glo + 1
+    # Bins are contiguous along z in key order, so one (x, y) column is a single key interval.
+    # A box spanning a great many columns is cheaper to test against every point.
+    ncol = np.minimum(ext[:, 0].astype(float) * ext[:, 1], 2.0 ** 40).astype(np.int64)
+    wide = ncol > 64
+    box, start, count = [], [], []
+    b = np.nonzero(~wide)[0]
+    if len(b):
+        o, k = _expand(np.zeros(len(b), np.int64), ncol[b])
+        o = b[o]
+        col = (glo[o, 0] + k // ext[o, 1]) * dy + glo[o, 1] + k % ext[o, 1]
+        s = np.searchsorted(skey, col * dz + glo[o, 2], side='left')
+        e = np.searchsorted(skey, col * dz + ghi[o, 2], side='right')
+        m = e > s
+        box.append(o[m]); start.append(s[m]); count.append((e - s)[m])
+    b = np.nonzero(wide)[0]
+    if len(b):
+        box.append(b); start.append(np.zeros(len(b), np.int64)); count.append(np.full(len(b), len(cell), np.int64))
+    box, start, count = np.concatenate(box), np.concatenate(start), np.concatenate(count)
+    out_b, out_p = [], []
+    ends = np.cumsum(count)
+    a = 0
+    while a < len(box):
+        done = ends[a - 1] if a else 0
+        z = max(a + 1, int(np.searchsorted(ends, done + chunk, side='right')))
+        o, k = _expand(start[a:z], count[a:z])
+        o, pt = box[a:z][o], order[k]
+        c = cell[pt]
+        m = ((c >= lo[o]) & (c <= hi[o])).all(axis=1)
+        out_b.append(live[o[m]]); out_p.append(pt[m])
+        a = z
+    if not out_b:
+        return none
+    return np.concatenate(out_b), np.concatenate(out_p)
+
+
 def _pack_pairs(n, pairs):
     out = set()
     for i, j in pairs:
@@ -319,6 +406,10 @@ class ClothSolver:
                 if i < j:
                     ring2.append((i, j))
         self._adj_keys = _pack_pairs(self.n, ring2)
+        # the same exclusions as sorted integer keys, for the vectorised broad phase
+        self._ring2_keys = np.sort(np.fromiter(self._adj_keys, np.int64, len(self._adj_keys)))
+        e = self.stretch_edges
+        self._ring1_keys = np.sort(e[:, 0] * self.n + e[:, 1]) if len(e) else np.zeros(0, np.int64)
 
         self.stretch_rest = _edge_lengths(self.rest, self.stretch_edges)
         self.shear_rest = _edge_lengths(self.rest, self.shear_edges)
@@ -844,49 +935,44 @@ class ClothSolver:
         thick = max(self.thickness, 1e-4)
         h = 2.0 * thick
         x, w = self.x, self.inv_mass
-        cell = np.floor(x / h).astype(np.int64)
-        buckets = defaultdict(list)
-        for i, c in enumerate(map(tuple, cell)):
-            buckets[c].append(i)
-        off = (-1, 0, 1)
-        seen = set()
         n = self.n
         minL = 2.0 * thick
-        for (cx, cy, cz), members in buckets.items():
-            for dx in off:
-                for dy in off:
-                    for dz in off:
-                        other = buckets.get((cx + dx, cy + dy, cz + dz))
-                        if not other:
-                            continue
-                        for a in members:
-                            if w[a] <= 0:
-                                continue
-                            for b in other:
-                                if b <= a or w[b] <= 0:
-                                    continue
-                                key = a * n + b
-                                if key in self._adj_keys or key in seen:
-                                    continue
-                                seen.add(key)
-                                d = x[b] - x[a]
-                                L = float(np.linalg.norm(d))
-                                if L >= minL or L < 1e-12:
-                                    continue
-                                nrm = d / L
-                                corr = (minL - L)
-                                wa, wb = w[a], w[b]
-                                ws = wa + wb
-                                if ws <= 0:
-                                    continue
-                                x[a] = x[a] - (wa / ws) * corr * nrm
-                                x[b] = x[b] + (wb / ws) * corr * nrm
-
-    def _incident_skip(self, ia, ib, ic):
-        skip = {int(ia), int(ib), int(ic)}
-        for v in (ia, ib, ic):
-            skip.update(self.neighbors[int(v)])
-        return skip
+        cell, ok = _cells(x, h)
+        free = np.nonzero((w > 0) & ok)[0]
+        c = cell[free]
+        ia, ib = _box_join(c, c - 1, c + 1)
+        m = ia < ib
+        a, b = free[ia[m]], free[ib[m]]
+        if len(a):
+            m = ~_in_sorted(self._ring2_keys, a * n + b)
+            a, b = a[m], b[m]
+        if len(a) == 0:
+            return
+        near = np.linalg.norm(x[b] - x[a], axis=1) < minL * (1.0 + 1e-9)
+        if not near.any():
+            return
+        # Resolve one pair at a time (Gauss-Seidel), walking the grid cell by cell.
+        _u, first, inv = np.unique(cell, axis=0, return_index=True, return_inverse=True)
+        rank = first[np.asarray(inv).reshape(-1)]
+        d = cell[b] - cell[a] + 1
+        order = np.lexsort((b, a, (d[:, 0] * 3 + d[:, 1]) * 3 + d[:, 2], rank[a]))
+        order = order[int(np.argmax(near[order])):]
+        moved = set()
+        for a, b, nr in zip(a[order].tolist(), b[order].tolist(), near[order].tolist()):
+            # a pair that started apart can only touch once one of its ends has been pushed
+            if not nr and a not in moved and b not in moved:
+                continue
+            d = x[b] - x[a]
+            L = float(np.linalg.norm(d))
+            if L >= minL or L < 1e-12:
+                continue
+            nrm = d / L
+            corr = (minL - L)
+            wa, wb = w[a], w[b]
+            ws = wa + wb
+            x[a] = x[a] - (wa / ws) * corr * nrm
+            x[b] = x[b] + (wb / ws) * corr * nrm
+            moved.add(a); moved.add(b)
 
     def _self_collide_point_tris(self, ref=None):
         """Push free vertices out of non-adjacent triangles so thin sheets cannot pass through each other."""
@@ -894,30 +980,10 @@ class ClothSolver:
         x, w, tris = self.x, self.inv_mass, self.tris
         if len(tris) == 0:
             return
-        A, B, C = x[tris[:, 0]], x[tris[:, 1]], x[tris[:, 2]]
-        cell = np.floor(x / thick).astype(np.int64)
-        buckets = defaultdict(list)
-        for i, c in enumerate(map(tuple, cell)):
-            if w[i] > 0:
-                buckets[c].append(i)
-        pair_i, pair_t = [], []
-        for ti, (ia, ib, ic) in enumerate(tris):
-            lo = np.minimum(np.minimum(A[ti], B[ti]), C[ti]) - thick
-            hi = np.maximum(np.maximum(A[ti], B[ti]), C[ti]) + thick
-            clo = np.floor(lo / thick).astype(np.int64)
-            chi = np.floor(hi / thick).astype(np.int64)
-            skip = self._incident_skip(ia, ib, ic)
-            for cx in range(int(clo[0]), int(chi[0]) + 1):
-                for cy in range(int(clo[1]), int(chi[1]) + 1):
-                    for cz in range(int(clo[2]), int(chi[2]) + 1):
-                        for i in buckets.get((cx, cy, cz), ()):
-                            if i not in skip:
-                                pair_i.append(i)
-                                pair_t.append(ti)
-        if not pair_i:
+        idx, tid = self._self_collision_pairs(thick)
+        if len(idx) == 0:
             return
-        idx = np.asarray(pair_i, np.int64)
-        tid = np.asarray(pair_t, np.int64)
+        A, B, C = x[tris[:, 0]], x[tris[:, 1]], x[tris[:, 2]]
         xp = self.x_prev if ref is None else ref
         corr = np.zeros_like(x)
         cnt = np.zeros(self.n, dtype=np.float64)
@@ -943,33 +1009,31 @@ class ClothSolver:
             x[moved] = x[moved] + corr[moved] / cnt[moved, None]
 
     def _self_collision_pairs(self, thick):
-        """(vertex index, triangle index) pairs within ``thick`` of a non-adjacent face."""
+        """(vertex index, triangle index) pairs whose grid cells overlap: a free vertex inside a
+        non-adjacent triangle's bounding box grown by ``thick``."""
         x, w, tris = self.x, self.inv_mass, self.tris
         if len(tris) == 0:
             return np.zeros(0, np.int64), np.zeros(0, np.int64)
-        A, B, C = x[tris[:, 0]], x[tris[:, 1]], x[tris[:, 2]]
-        cell = np.floor(x / thick).astype(np.int64)
-        buckets = defaultdict(list)
-        for i, c in enumerate(map(tuple, cell)):
-            if w[i] > 0:
-                buckets[c].append(i)
-        pair_i, pair_t = [], []
-        for ti, (ia, ib, ic) in enumerate(tris):
-            lo = np.minimum(np.minimum(A[ti], B[ti]), C[ti]) - thick
-            hi = np.maximum(np.maximum(A[ti], B[ti]), C[ti]) + thick
-            clo = np.floor(lo / thick).astype(np.int64)
-            chi = np.floor(hi / thick).astype(np.int64)
-            skip = self._incident_skip(ia, ib, ic)
-            for cx in range(int(clo[0]), int(chi[0]) + 1):
-                for cy in range(int(clo[1]), int(chi[1]) + 1):
-                    for cz in range(int(clo[2]), int(chi[2]) + 1):
-                        for i in buckets.get((cx, cy, cz), ()):
-                            if i not in skip:
-                                pair_i.append(i)
-                                pair_t.append(ti)
-        if not pair_i:
-            return np.zeros(0, np.int64), np.zeros(0, np.int64)
-        return np.asarray(pair_i, np.int64), np.asarray(pair_t, np.int64)
+        cell, ok = _cells(x, thick)
+        free = np.nonzero((w > 0) & ok)[0]
+        p = x[tris]
+        clo, ok1 = _cells(p.min(axis=1) - thick, thick)
+        chi, ok2 = _cells(p.max(axis=1) + thick, thick)
+        chi[~(ok1 & ok2)] = -1                      # empty box
+        clo[~(ok1 & ok2)] = 0
+        tid, k = _box_join(cell[free], clo, chi)
+        idx = free[k]
+        # skip the triangle's own corners and everything one edge away from them
+        keep = np.ones(len(idx), bool)
+        for j in range(3):
+            v = tris[tid, j]
+            keep &= idx != v
+            keep &= ~_in_sorted(self._ring1_keys, np.minimum(idx, v) * self.n + np.maximum(idx, v))
+        idx, tid = idx[keep], tid[keep]
+        # fixed order (triangle, then grid cell, then vertex) keeps results reproducible
+        c = cell[idx]
+        order = np.lexsort((idx, c[:, 2], c[:, 1], c[:, 0], tid))
+        return idx[order], tid[order]
 
     def _self_intersection_hits(self, thick, proximity=False):
         """Vertex indices of each self-intersection (or proximity) contact; may contain duplicates."""

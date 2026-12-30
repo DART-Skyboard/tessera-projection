@@ -106,6 +106,10 @@ Move physics between Blender and the Meadow Sculpt sculpting app as a plain `.gl
 - *File > Export > Meadow Sculpt (.glb)* writes it all back. The meshes and cloth animation also open in other glTF viewers.
 ```
 
+With the same upload, swap these two Cloth lines. The old ones describe 0.6.1, before self-collision was made faster.
+- In *Measured performance*: "Cloth (same machine, 625-vertex cape, Real-time level): 12 ms per step with self-collision off, 16 ms with it on, which is the default."
+- In *Limitations*: "Cloth: the solver is NumPy on the CPU as well, so the frame rate falls as vertices are added. A detailed collider costs more than self-collision; for live work use the Real-time level, and bake dense garments."
+
 ## 3. Limitations (be explicit on the listing)
 
 - Projection Remesh is not an edge-flow-aware remesher: principal curvature is estimated but quad edges are **not aligned to it**; poles are only reduced indirectly; crease density moves vertices, it does not add loops; leftover n-gons are split into quads.
@@ -151,6 +155,7 @@ Justification for the reviewer (paste in the submission notes for 0.7.0): "The e
 
 ```markdown
 - Meadow Sculpt files: import and export `.glb` files with cloth, pins, colliders, fur guides, wind and baked motion, and continue the simulation from any frame.
+- Cloth: self-collision is much faster. A 625-vertex cape at the Real-time level takes about 16 ms per step instead of 355 ms, with the same result.
 - Fixed: stopping live hair could loop without end.
 - The listing now covers Hair and Cloth, which arrived in 0.6.
 ```

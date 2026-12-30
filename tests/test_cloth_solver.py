@@ -224,6 +224,40 @@ def test_skin_weights():
     ok(S.x[~S.pin_hard, 2].mean() < v[:, 2].mean(), "unskinned vertices still drape under gravity")
 
 
+def test_self_collision_broad_phase():
+    """The vectorised pair search finds exactly the pairs of a brute-force grid-cell scan."""
+    rng = np.random.default_rng(7)
+    total = 0
+    for thick in (0.004, 0.02, 0.07):
+        V, tris = CS.grid_mesh(7, 8)[:2]
+        x = V * 0.4 + rng.normal(0.0, 0.03, V.shape)
+        S = CS.ClothSolver(V, tris, pins=[0, 6, 20], thickness=thick, self_collision=True)
+        S.x = x.copy()
+        idx, tid = S._self_collision_pairs(thick)
+        got = list(zip(tid.tolist(), idx.tolist()))
+        cell = np.floor(x / thick)
+        want = set()
+        for t, tri in enumerate(tris):
+            lo = np.floor((x[tri].min(axis=0) - thick) / thick)
+            hi = np.floor((x[tri].max(axis=0) + thick) / thick)
+            skip = set(map(int, tri))
+            for v in tri:
+                skip |= S.neighbors[int(v)]
+            for i in range(S.n):
+                if S.inv_mass[i] > 0 and i not in skip and (cell[i] >= lo).all() and (cell[i] <= hi).all():
+                    want.add((t, i))
+        total += len(want)
+        ok(len(got) == len(set(got)) and set(got) == want,
+           "self-collision pair search matches brute force (thickness %.3f, %d pairs)" % (thick, len(want)))
+    ok(total > 100, "pair search test has pairs to find (%d)" % total)
+    # a blown-up vertex must neither stall the search nor raise
+    S.x[10] = [1e12, -1e12, 5e11]
+    S.x[11] = np.nan
+    S._self_collide_vertices()
+    S._self_collision_pairs(S.thickness)
+    ok(True, "pair search survives a runaway vertex")
+
+
 def test_self_collision_pushout():
     # two layers of a folded sheet that start closer than 2*thickness
     v, t, _q = CS.grid_mesh(6, 6, 0.3, 0.3, axis='xy')
@@ -313,6 +347,7 @@ if __name__ == '__main__':
     test_sdf_body_collision()
     test_moving_rig_inertia()
     test_skin_weights()
+    test_self_collision_broad_phase()
     test_self_collision_pushout()
     test_package_and_snapshot()
     test_collider_tessellation()
